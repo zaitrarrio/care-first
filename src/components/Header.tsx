@@ -1,8 +1,14 @@
 import { useState } from 'react';
+import type { Lang } from '../lib/voice';
 
-export default function Header({ onHome, onLogin, network }: { onHome: () => void; onLogin: () => void; network: string }) {
+export default function Header({ onHome, onLogin, network, lang, onLangChange }: {
+  onHome: () => void;
+  onLogin: () => void;
+  network: string;
+  lang: Lang;
+  onLangChange: (l: Lang) => void;
+}) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [lang, setLang] = useState('English');
   return (
     <header className="site-header">
       <button className="wordmark" onClick={onHome} aria-label="CareFirst directory home">
@@ -16,9 +22,12 @@ export default function Header({ onHome, onLogin, network }: { onHome: () => voi
         {menuOpen && (
           <div className="header-menu">
             <div className="menu-label">Language</div>
-            {['English', 'Español'].map((l) => (
-              <button key={l} className={lang === l ? 'menu-item active' : 'menu-item'} onClick={() => setLang(l)}>{l}</button>
-            ))}
+            {(['English', 'Español'] as const).map((l) => {
+              const value: Lang = l === 'Español' ? 'es' : 'en';
+              return (
+                <button key={l} className={lang === value ? 'menu-item active' : 'menu-item'} onClick={() => { onLangChange(value); setMenuOpen(false); }}>{l}</button>
+              );
+            })}
             <div className="menu-label">Account</div>
             <button className="menu-item" onClick={() => { setMenuOpen(false); onLogin(); }}>Log In</button>
           </div>

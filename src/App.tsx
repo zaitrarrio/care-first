@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { Provider } from './lib/data';
 import { DEFAULT_ZIP, DEFAULT_GEO, ZIP_CENTROIDS, NETWORKS } from './lib/data';
+import type { Lang } from './lib/voice';
 import Landing from './components/Landing';
 import Home from './components/Home';
 import Results from './components/Results';
 import Profile from './components/Profile';
 import Header from './components/Header';
 import Footer from './components/Footer';
+import VoiceGuide from './components/VoiceGuide';
 
-export type View = 'landing' | 'home' | 'results' | 'profile';
+// 'voice' is the default landing: the voice-first Care Guide. 'landing' is
+// kept for the classic Find Care intro page (?view=landing); 'home' is the
+// classic directory home, reached from the guide's "Browse the full directory".
+export type View = 'voice' | 'landing' | 'home' | 'results' | 'profile';
 
 export interface LocationState { zip: string; city: string; geo: { lat: number; lng: number } }
 
@@ -35,12 +40,12 @@ export interface AppState {
 
 function parseUrl(): AppState {
   const sp = new URLSearchParams(window.location.search);
-  const view = (sp.get('view') as View) || 'landing';
+  const view = (sp.get('view') as View) || 'voice';
   const zip = sp.get('zip') || DEFAULT_ZIP;
   const c = ZIP_CENTROIDS[zip];
   const radiusRaw = sp.get('radius');
   return {
-    view: ['landing', 'home', 'results', 'profile'].includes(view) ? view : 'landing',
+    view: ['voice', 'landing', 'home', 'results', 'profile'].includes(view) ? view : 'voice',
     network: sp.get('network') || NETWORKS[0],
     location: c ? { zip, city: c.city, geo: { lat: c.lat, lng: c.lng } } : defaultLocation(),
     categoryId: sp.get('category') || '',
@@ -77,6 +82,7 @@ export default function App() {
   const [providers, setProviders] = useState<Provider[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [lang, setLang] = useState<Lang>('en');
 
   useEffect(() => {
     fetch('/providers.json')
@@ -101,7 +107,7 @@ export default function App() {
   }
 
   function enterDirectory() {
-    navigate({ view: 'home' });
+    navigate({ view: 'voice' });
   }
 
   function showLoginNotice() {
@@ -112,10 +118,19 @@ export default function App() {
     <div className="app">
       {state.view !== 'landing' && (
         <Header
-          onHome={() => navigate({ view: 'home' })}
+          onHome={() => navigate({ view: 'voice' })}
           onLogin={showLoginNotice}
           network={state.network}
+          lang={lang}
+          onLangChange={setLang}
         />
+      )}
+      {['home', 'results', 'profile'].includes(state.view) && (
+        <div className="back-to-guide-bar">
+          <button className="back-link" onClick={() => navigate({ view: 'voice' })}>
+            ← {lang === 'es' ? 'Volver a tu guía' : 'Back to Care Guide'}
+          </button>
+        </div>
       )}
       {notice && (
         <div className="notice-bar" role="status">
@@ -125,6 +140,15 @@ export default function App() {
       )}
       {loadError && state.view !== 'landing' && (
         <div className="error-bar">Could not load provider data: {loadError}</div>
+      )}
+      {state.view === 'voice' && (
+        <VoiceGuide
+          providers={providers}
+          state={state}
+          navigate={navigate}
+          lang={lang}
+          onLangChange={setLang}
+        />
       )}
       {state.view === 'landing' && (
         <Landing onContinue={enterDirectory} onLogin={showLoginNotice} />

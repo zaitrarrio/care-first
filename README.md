@@ -1,8 +1,53 @@
-# CareFirst Provider Directory — Unofficial Clone
+# CareFirst Provider Directory — Unofficial Clone (voice-first branch)
 
 A demonstration recreation of the CareFirst "Find Care" provider-directory **guest
 flow** (landing → Continue Without Signing In → directory home → search results →
 provider profiles), built from a live walk-through captured on Dec 4, 2026.
+
+> **This is the `voice-first` branch.** The default experience here is a
+> voice-first, uncluttered, friendly guide ("Care Guide") in light shades of
+> blue: one big microphone, a short spoken conversation, and three large result
+> cards at a time. The classic list/search directory is still here — use
+> "Browse the full directory" in the guide, or `?view=home`. The main branch
+> (`main`) keeps the classic directory as its default.
+
+## The voice-first experience
+
+- **Care Guide, not a search box.** The guide greets you by time of day and
+  asks one question at a time: what kind of care → confirm the area (default
+  Columbia, MD 21044) → reads the 3 closest matches aloud, one at a time
+  (name, specialty, distance, phone) → offers the next step.
+- **It talks back.** Every reply is spoken out loud with speechSynthesis, not
+  just transcribed — the Nov 2025 prototype failed exactly here ("more
+  transcribing, it's not conversational"), so spoken replies are the core of
+  this branch. A speaker on/off toggle and a visible speaking state are always
+  shown. Tapping the mic while it speaks stops it.
+- **One big mic, always visible.** A large round microphone button sits front
+  and centre on every voice screen, with clear states (idle / listening with a
+  pulsing ring and live transcript / thinking / speaking). It is also
+  keyboard-accessible.
+- **Voice commands:** "next" / "more", "call", "directions", "nearer",
+  "farther", "start over", "help", "repeat that", plus refinements ("a female
+  doctor", "accepting new patients", "someone who speaks Spanish") and ZIP
+  codes ("21044").
+- **No dead ends.** If the browser has no SpeechRecognition, the same
+  conversation works fully by typing or tapping (category chips, text input,
+  large Call/Directions buttons) and the UI says so kindly.
+- **English / Español toggle** switches the guide's prompts and main labels
+  (and recognition/synthesis language). Provider data is never translated.
+- **Design:** light shades of blue only — soft sky backgrounds, white cards,
+  deep soft-navy text, one gentle blue accent; generous whitespace, large type
+  (18px+), soft rounded corners, gentle shadows, subtle motion with
+  reduced-motion respected.
+- **Conversation logic is pure and tested:** `src/lib/voice.ts` holds the
+  intent parser and flow state machine with no DOM or browser dependencies.
+  Run `npm run test:voice` (32 assertions, Node) — it transpiles the real file
+  and checks intents, refinements, radius changes, start-over, and unknown
+  input handling.
+- **What is intentionally not voice-controlled:** the full filter panel and
+  map view live in the classic directory (via "Browse the full directory");
+  the guide covers the common path — find care, hear the closest matches,
+  call or get directions, refine, start over.
 
 > **Unofficial clone — not affiliated with CareFirst or Zelis.** This is a demo
 > built for illustration. It is not operated by, endorsed by, or connected to
@@ -40,10 +85,18 @@ provider profiles), built from a live walk-through captured on Dec 4, 2026.
 
 ```bash
 npm install
-npm run dev      # local dev server (Vite)
-npm run build    # production build -> dist/
-npm run preview  # serve the production build
+npm run dev         # local dev server (Vite)
+npm run build       # production build -> dist/
+npm run preview     # serve the production build
+npm run test:voice  # voice conversation smoke tests (Node, 32 assertions)
 ```
+
+> **Voice needs a real browser with a microphone.** Speech recognition works in
+> Chrome/Edge (desktop and Android) and Safari (newer versions, more limited);
+> Firefox has no SpeechRecognition. In a browser without it, type or tap —
+> everything still works. Spoken replies use speechSynthesis, which is widely
+> supported. For the best experience, open the preview over `https`, or
+> `localhost` — browsers block microphone access on plain `http` origins.
 
 ## Regenerating the dataset
 

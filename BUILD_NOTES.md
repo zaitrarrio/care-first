@@ -66,3 +66,64 @@
   (likely JSX text-node spacing in the browser's text view). Hardened by rendering
   the location as a single template string in Profile.tsx; rebuilt + redeployed
   (deployment 9ebb9417), prod home re-verified 200.
+
+## 2026-12-04 — Voice-first redesign (`voice-first` branch)
+
+What changed:
+- Default landing is now the voice-first **Care Guide** (`src/components/VoiceGuide.tsx`,
+  view `voice`), in light shades of blue only (soft sky backgrounds, white cards,
+  deep soft-navy text, one gentle blue accent). The classic directory is kept
+  intact and reachable via "Browse the full directory" (`?view=home`) and a
+  "Back to Care Guide" bar above classic views. The classic landing is still
+  available at `?view=landing`.
+- New pure logic: `src/lib/voice.ts` — intent parser (categories, specialist
+  names, provider names, ZIPs, commands, refinements) + guided flow state machine
+  (greeting -> ask care -> confirm location -> results -> follow-up) + spoken
+  reply/result text in English and Spanish. No DOM/browser imports, so it is
+  smoke-tested in Node: `scripts/smoke-voice.mjs` (`npm run test:voice`),
+  32/32 assertions passing (intents, ES inputs, nearer -> radius 5, farther ->
+  radius 25, start over, unknown input -> gentle clarification).
+- New `src/lib/speech.ts` — SpeechRecognition (webkit fallback) + speechSynthesis
+  wrappers with feature detection. New `src/lib/i18n.ts` — guide UI strings
+  EN/ES (provider data is never translated).
+- The guide MUST speak every reply out loud (the Nov 2025 prototype lesson:
+  transcription-only is not conversational). Replies are queued and read one at
+  a time with the matching result card highlighted; tapping the mic while it
+  speaks stops it. Speaker on/off toggle in the guide header.
+- One large round mic button, fixed front and centre, with idle / listening
+  (pulsing ring + live interim transcript) / thinking / speaking states.
+  If the browser has no SpeechRecognition, the UI says so kindly and the whole
+  conversation works by typing/tapping (chips, text input, large cards).
+- Voice commands supported: next/more, call, directions, nearer, farther,
+  start over, help, repeat that, plus refinements (female/male provider,
+  accepting new patients, speaks a language) and ZIP codes. Results are shown
+  3 at a time as large friendly cards with Call / Directions / View profile.
+- Restyled `src/index.css` to the light-blue theme across the whole app
+  (classic Home/Results/Profile included): 18px+ type, 20-24px radii, soft
+  shadows, focus-visible states, reduced-motion support. Header language menu
+  now actually switches the guide language (App-level state).
+- `src/App.tsx`: `voice` added to views and made the default; `index.html`
+  title updated to "Care Guide — …".
+
+Verification (2026-12-04):
+- `npm run build` passes clean (tsc + Vite 8); dist JS 468.65 kB.
+- `npm run preview` serves: home `?view=voice` -> 200, `/providers.json` ->
+  200 (2,832,058 B). Bundle string checks all present: "Tap to talk",
+  "Care Guide", "Primary care", "speechSynthesis", "webkitSpeechRecognition",
+  "Be the First to Review", "Browse the full directory", "Good morning",
+  "Toca para hablar"; CSS contains mic-pulse, voice-card, bubble-guide.
+- Two verification gotchas worth remembering: (1) a stale preview server from
+  the main clone was still holding port 4173, so the first checks hit the OLD
+  bundle — always confirm the served JS hash matches the fresh dist build;
+  (2) `pkill -f` with a pattern matching your own shell command kills your own
+  shell — kill preview servers by PID, never by pattern.
+
+Intentionally not voice-controlled:
+- The full All Filters panel, sort/distance controls, and map view live only in
+  the classic directory. The guide covers the common path (find, hear, call /
+  directions, refine, start over) and links out to the full directory.
+- No sign-in flow (same as main): login buttons show the honest notice.
+- Helpful Links do not navigate (same as main).
+- Ratings/credentials are still never invented: every card shows "Be the First
+  to Review" except Dushyant Viswanathan (5.0 / 1 rating, live capture Dec 4,
+  2026, provenance shown).
