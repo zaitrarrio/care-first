@@ -114,7 +114,7 @@ export default function Profile({ providers, state, navigate }: {
             <h3>{loc.name ? titleCase(loc.name) : titleCase(loc.city)}</h3>
             <p>
               {titleCase(loc.address)}{loc.address2 ? ' ' + titleCase(loc.address2) : ''}<br />
-              {titleCase(loc.city)}, {loc.state} {loc.zip}<br />
+              {`${titleCase(loc.city)}, ${loc.state} ${loc.zip}`}<br />
               {loc.phone && <a href={telHref(loc.phone)}>{loc.phone}</a>}
               {loc.source === 'live capture' && <span className="provenance"> — from live capture Dec 4, 2026</span>}
               {loc.virtualOnly && <span className="badge badge-virtual"> Virtual only</span>}

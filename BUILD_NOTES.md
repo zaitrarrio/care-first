@@ -57,3 +57,12 @@
   - PC + accepting + female, 10 mi: 570 (filters narrow correctly).
   - Both enriched NPIs resolve; Tin M Oo is PCP; enrichments loaded for both.
 - Bundle contains "Be the First to Review" and "Unofficial clone" strings.
+
+## 2026-12-04 — live verification + cosmetic fix
+- Live browser click-through on care-first.pages.dev: landing, guest entry,
+  Primary Care 21044 = 851 providers / 86 pages, profile for M Sheikh Aasma
+  (NPI 1952417677) all sections rendering — no errors.
+- One cosmetic note from the check: profile location line read "Columbia,MD21044"
+  (likely JSX text-node spacing in the browser's text view). Hardened by rendering
+  the location as a single template string in Profile.tsx; rebuilt + redeployed
+  (deployment 9ebb9417), prod home re-verified 200.
