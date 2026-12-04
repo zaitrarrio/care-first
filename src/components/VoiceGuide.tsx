@@ -12,7 +12,8 @@ import {
 } from '../lib/data';
 import { displayName, directionsUrl, telHref, titleCase } from '../lib/format';
 import {
-  QUICK_CHIPS, guideReply, greetingFor, parseInput, speakFollowup,
+  QUICK_CHIPS, VOICE_LOGIC_VERSION, guideReply, greetingFor, parseInput,
+  resolveNextSearch, resolveResultsSearch, speakFollowup,
   speakOneResult, speakResultsIntro,
 } from '../lib/voice';
 import type { Intent, Lang, SearchRequest, SpokenResult, VoiceStep } from '../lib/voice';
@@ -67,7 +68,11 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
   const [speakingCard, setSpeakingCard] = useState(-1);
   const [zipDraft, setZipDraft] = useState('');
   const [zipOpen, setZipOpen] = useState(false);
-  const [micNote, setMicNote] = useState<string | null>(null);
+  // Mic notes are stored as a kind, not a string, so they always render in
+  // the CURRENT language — a note set in English must not stay English
+  // after switching to Español.
+  const [micNoteKind, setMicNoteKind] = useState<'noMic' | 'denied' | null>(null);
+  const micNote = micNoteKind === 'noMic' ? s.noMicSupport : micNoteKind === 'denied' ? s.micDenied : null;
 
   const idRef = useRef(0);
   const stepRef = useRef<VoiceStep>('greeting');
@@ -191,8 +196,15 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
     pushMsg('user', text);
     const intent: Intent = parseInput(text, langRef.current);
 
-    // ZIP codes: only the 18 dataset ZIPs have centroids to measure against.
-    if (intent.kind === 'location' && intent.zip) {
+    // A ZIP anywhere in the utterance applies as the search location FIRST
+    // (e.g. "primary care doctor in 21044" keeps both the care type and
+    // the ZIP). Only the 18 dataset ZIPs have centroids to measure against.
+    // The rest of this function uses the effective location, not the stale
+    // state.location prop, because navigate() updates that prop only on
+    // the next render.
+    let effectiveGeo = state.location.geo;
+    let effectiveLocationLabel = locationLabel;
+    if (intent.zip) {
       const c = ZIP_CENTROIDS[intent.zip];
       if (!c) {
         const reply = langRef.current === 'es'
@@ -202,20 +214,53 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
         speakSequence([{ text: reply }]);
         return;
       }
-      const geo = { lat: c.lat, lng: c.lng };
-      navigate({ location: { zip: intent.zip, city: c.city, geo } }, true);
-      const pending = pendingRef.current ?? activeRef.current;
-      const hasSearch = pending.categoryId || pending.specialty || pending.query;
-      if ((stepRef.current === 'confirmLocation' || stepRef.current === 'results' || stepRef.current === 'followup') && hasSearch) {
-        presentResults({ ...pending, radius: pending.radius ?? 10 }, geo);
-      } else {
+      effectiveGeo = { lat: c.lat, lng: c.lng };
+      effectiveLocationLabel = `${titleCase(c.city)}, MD ${intent.zip}`;
+      if (intent.zip !== state.location.zip) {
+        navigate({ location: { zip: intent.zip, city: c.city, geo: effectiveGeo } }, true);
+      }
+    }
+
+    // ZIP-only utterance: the location is already applied above; decide
+    // what the search does next.
+    if (intent.kind === 'location') {
+      const merged = { ...(pendingRef.current ?? activeRef.current), ...(intent.search ?? {}) };
+      const hasSearch = !!(merged.categoryId || merged.specialty || merged.query);
+      if (hasSearch && (stepRef.current === 'results' || stepRef.current === 'followup')) {
+        // Location was already confirmed and results are on screen: move
+        // the search to the new ZIP right away.
+        activeRef.current = merged;
+        pendingRef.current = null;
+        presentResults(merged, effectiveGeo);
+        return;
+      }
+      if (hasSearch && intent.search) {
+        // A new ZIP plus a care type in this utterance: keep the search
+        // pending and confirm the new area before running it.
+        pendingRef.current = merged;
+        const label = merged.categoryLabel || merged.specialty || merged.query || '';
         const reply = langRef.current === 'es'
-          ? `Gracias — buscaré cerca de ${c.city}, ${intent.zip}. ¿Qué tipo de atención necesitas?`
-          : `Thanks — I'll look near ${c.city}, ${intent.zip}. What kind of care do you need?`;
+          ? `Entendido — ${label}. Buscaré cerca de ${effectiveLocationLabel}. ¿Es la zona correcta?`
+          : `Got it — ${label}. I'll look near ${effectiveLocationLabel}. Is that the right area?`;
         pushMsg('guide', reply);
         speakSequence([{ text: reply }]);
-        setStepBoth('askCare');
+        setStepBoth('confirmLocation');
+        return;
       }
+      if (hasSearch) {
+        // ZIP only, with a search already pending (e.g. a new ZIP at
+        // confirmLocation): run it now near the new location.
+        activeRef.current = merged;
+        pendingRef.current = null;
+        presentResults(merged, effectiveGeo);
+        return;
+      }
+      const reply = langRef.current === 'es'
+        ? `Gracias — buscaré cerca de ${effectiveLocationLabel}. ¿Qué tipo de atención necesitas?`
+        : `Thanks — I'll look near ${effectiveLocationLabel}. What kind of care do you need?`;
+      pushMsg('guide', reply);
+      speakSequence([{ text: reply }]);
+      setStepBoth('askCare');
       return;
     }
 
@@ -223,13 +268,13 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
     if ((stepRef.current === 'results' || stepRef.current === 'followup') && intent.refinementOnly) {
       const merged = { ...activeRef.current, ...intent.search };
       activeRef.current = merged;
-      presentResults(merged, state.location.geo);
+      presentResults(merged, effectiveGeo);
       return;
     }
 
     const ctx = {
       step: stepRef.current,
-      locationLabel,
+      locationLabel: effectiveLocationLabel,
       radius: activeRef.current.radius ?? 10,
       resultsTotal: results?.length ?? 0,
       shownCount: shown,
@@ -243,19 +288,32 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
       pushMsg('guide', turn.text);
       return;
     }
-    if (intent.kind === 'command' && intent.command === 'next' && results && results.length > 0) {
-      const nextShown = Math.min(results.length, shown + PAGE_SIZE);
-      const newItems = results.slice(shown, nextShown);
-      setShown(nextShown);
-      const follow = speakFollowup(results.length, nextShown, langRef.current);
-      pushMsg('guide', follow);
-      const items: { text: string; cardIndex?: number }[] = [];
-      newItems.forEach((r, i) => {
-        items.push({ text: speakOneResult(spokenResult(r), shown + i + 1, langRef.current), cardIndex: shown + i });
-      });
-      items.push({ text: follow });
-      speakSequence(items);
-      return;
+    if (intent.kind === 'command' && intent.command === 'next') {
+      if (results && results.length > 0) {
+        const nextShown = Math.min(results.length, shown + PAGE_SIZE);
+        const newItems = results.slice(shown, nextShown);
+        setShown(nextShown);
+        const follow = speakFollowup(results.length, nextShown, langRef.current);
+        pushMsg('guide', follow);
+        const items: { text: string; cardIndex?: number }[] = [];
+        newItems.forEach((r, i) => {
+          items.push({ text: speakOneResult(spokenResult(r), shown + i + 1, langRef.current), cardIndex: shown + i });
+        });
+        items.push({ text: follow });
+        speakSequence(items);
+        return;
+      }
+      // No results on screen yet, but a search is pending/active: run it
+      // instead of announcing "next" results that don't exist.
+      const nextSearch = resolveNextSearch(pendingRef.current, activeRef.current, results !== null);
+      if (nextSearch) {
+        activeRef.current = nextSearch;
+        pendingRef.current = null;
+        presentResults(nextSearch, effectiveGeo);
+        return;
+      }
+      // No results and no search to run: fall through to guideReply, which
+      // asks what kind of care is needed.
     }
     if (turn.action === 'callFirst' && results?.[0]) {
       pushMsg('guide', turn.text);
@@ -273,16 +331,20 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
       return;
     }
 
+    // The results step ALWAYS runs a search, with the pending/active search
+    // merged in. A bare "yes" at confirmLocation returns a turn with no
+    // search of its own — without this merge nothing ever ran, the step
+    // became 'results' with results still null, and no cards ever rendered.
+    if (turn.step === 'results') {
+      const merged = resolveResultsSearch(pendingRef.current, activeRef.current, turn.search);
+      activeRef.current = merged;
+      pendingRef.current = null;
+      // The guide's "yes" turn has empty speak/text: presentResults speaks
+      // the results intro instead (see voice.ts).
+      presentResults(merged, effectiveGeo);
+      return;
+    }
     if (turn.search) {
-      if (turn.step === 'results') {
-        const merged = { ...(pendingRef.current ?? activeRef.current), ...turn.search };
-        activeRef.current = merged;
-        pendingRef.current = null;
-        // The guide's "yes" turn has empty speak/text: presentResults speaks
-        // the results intro instead (see voice.ts).
-        presentResults(merged, state.location.geo);
-        return;
-      }
       pendingRef.current = { ...(pendingRef.current ?? {}), ...turn.search };
     }
     setStepBoth(turn.step);
@@ -302,11 +364,11 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
       return;
     }
     if (!micSupported) {
-      setMicNote(s.noMicSupport);
+      setMicNoteKind('noMic');
       inputRef.current?.focus();
       return;
     }
-    setMicNote(null);
+    setMicNoteKind(null);
     setInterim('');
     setMic('listening');
     const h = startListening({
@@ -319,7 +381,7 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
       },
       onError: (kind) => {
         setMic('idle');
-        if (kind === 'denied') setMicNote(s.micDenied);
+        if (kind === 'denied') setMicNoteKind('denied');
       },
       onEnd: () => {
         setMic((m) => (m === 'listening' ? 'idle' : m));
@@ -327,7 +389,7 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
     });
     if (!h) {
       setMic('idle');
-      setMicNote(s.noMicSupport);
+      setMicNoteKind('noMic');
       return;
     }
     recRef.current = h;
@@ -386,6 +448,18 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // When the language changes after mount, greet again in the new language
+  // (the mount greeting and any earlier bubbles stay as they were). The
+  // step is left alone — only the greeting is re-issued, in the new language.
+  const langSeenRef = useRef(false);
+  useEffect(() => {
+    if (!langSeenRef.current) { langSeenRef.current = true; return; }
+    const g = greetingFor(new Date().getHours(), langRef.current);
+    pushMsg('guide', g.text);
+    speakSequence([{ text: g.speak }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang]);
+
   // Keep the latest message in view.
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -400,7 +474,7 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
   const shownResults = results?.slice(0, shown) ?? [];
 
   return (
-    <main className="voice-page">
+    <main className="voice-page" data-voice-logic={VOICE_LOGIC_VERSION}>
       <div className="voice-col">
         {/* Guide header */}
         <section className="voice-hero" aria-label={s.guideName}>

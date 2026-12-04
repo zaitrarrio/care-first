@@ -155,16 +155,50 @@ const LANGUAGES: { re: RegExp; language: string }[] = [
   { re: /\bamharic\b/, language: 'AMHARIC' },
 ];
 
+/** Voice-flow logic version — rendered as a data attribute on the guide so
+ * a deployed bundle can be checked for this fix set. */
+export const VOICE_LOGIC_VERSION = '2026-12-04-voice-fixes';
+
+/** Merge a guide turn's search into the pending/active search. A turn with
+ * no search of its own (e.g. a bare "yes" at confirmLocation) still yields
+ * the pending search, so the results step always has something to run. */
+export function resolveResultsSearch(
+  pending: SearchRequest | null,
+  active: SearchRequest,
+  turnSearch?: SearchRequest,
+): SearchRequest {
+  return { ...(pending ?? active), ...(turnSearch ?? {}) };
+}
+
+/** "next" when no results are on screen yet: if a search is pending/active,
+ * return it so the UI runs it instead of announcing results that don't
+ * exist. Returns null when results are already shown (paging handles it)
+ * or when no search exists at all. */
+export function resolveNextSearch(
+  pending: SearchRequest | null,
+  active: SearchRequest,
+  resultsShown: boolean,
+): SearchRequest | null {
+  if (resultsShown) return null;
+  const base = pending ?? active;
+  if (base.categoryId || base.specialty || base.query) return { ...base };
+  return null;
+}
+
 export function parseInput(rawText: string, _lang: Lang): Intent {
   const text = norm(rawText);
   const raw = rawText.trim();
   if (!text) return { kind: 'unknown', raw };
 
+  // Extract a ZIP but do NOT return early: an utterance naming both a care
+  // type and a ZIP ("primary care doctor in 21044") used to lose the care
+  // type here and the guide just asked what kind of care was needed.
   const zipMatch = text.match(/\b(\d{5})\b/);
-  if (zipMatch) return { kind: 'location', zip: zipMatch[1], raw };
+  const zip = zipMatch ? zipMatch[1] : undefined;
+  const withZip = zip ? { zip } : {};
 
   for (const c of COMMANDS) {
-    if (c.re.test(text)) return { kind: 'command', command: c.command, raw };
+    if (c.re.test(text)) return { kind: 'command', command: c.command, ...withZip, raw };
   }
 
   // Refinements ("a female doctor", "someone who speaks Spanish", "accepting
@@ -181,22 +215,24 @@ export function parseInput(rawText: string, _lang: Lang): Intent {
 
   for (const s of SPECIALTIES) {
     if (s.re.test(text)) {
-      return { kind: 'specialty', search: { specialty: s.specialty, categoryLabel: s.label, ...refinement }, raw };
+      return { kind: 'specialty', search: { specialty: s.specialty, categoryLabel: s.label, ...refinement }, ...withZip, raw };
     }
   }
   for (const c of CATEGORIES) {
     if (c.re.test(text)) {
-      return { kind: 'category', search: { categoryId: c.categoryId, categoryLabel: c.label, ...refinement }, raw };
+      return { kind: 'category', search: { categoryId: c.categoryId, categoryLabel: c.label, ...refinement }, ...withZip, raw };
     }
   }
   if (hasRefinement) {
-    return { kind: 'category', search: { categoryId: 'primary-care', categoryLabel: 'Primary Care', ...refinement }, refinementOnly: true, raw };
+    return { kind: 'category', search: { categoryId: 'primary-care', categoryLabel: 'Primary Care', ...refinement }, refinementOnly: true, ...withZip, raw };
   }
 
   // Two or more words that matched nothing else: treat as a provider name.
   if (text.split(' ').length >= 2) {
-    return { kind: 'providerName', search: { query: raw }, raw };
+    return { kind: 'providerName', search: { query: raw }, ...withZip, raw };
   }
+  // A ZIP on its own (no care type, command, or name matched).
+  if (zip) return { kind: 'location', zip, raw };
   return { kind: 'unknown', raw };
 }
 

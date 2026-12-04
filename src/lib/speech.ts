@@ -112,6 +112,12 @@ export interface SpeakHandle {
   cancel: () => void;
 }
 
+// Watchdog generation: every speak() takes the next generation, and
+// stopSpeaking() / a handle cancel invalidates the current one. A stale
+// onend/onerror/watchdog from a cancelled utterance can therefore never
+// advance the guide's speech queue after the fact.
+let speechGeneration = 0;
+
 /** Speak text aloud. Picks a voice matching the language when one exists.
  * onStart/onEnd drive the visible "speaking" state. Returns null when
  * speech synthesis is unavailable. */
@@ -127,6 +133,7 @@ export function speak(opts: {
   try {
     synth.cancel();
   } catch { /* ignore */ }
+  const gen = ++speechGeneration;
   const utter = new SpeechSynthesisUtterance(opts.text);
   utter.lang = synthesisLang(opts.lang);
   utter.rate = 1;
@@ -134,17 +141,47 @@ export function speak(opts: {
   const voices = synth.getVoices();
   const match = voices.find((v) => v.lang?.toLowerCase().startsWith(opts.lang === 'es' ? 'es' : 'en'));
   if (match) utter.voice = match;
-  utter.onstart = () => opts.onStart?.();
-  utter.onend = () => opts.onEnd?.();
-  utter.onerror = () => opts.onError?.();
+  let settled = false;
+  let cancelled = false;
+  // onEnd fires exactly once: from the real event, the real error, or the
+  // watchdog below — whichever comes first. A stale callback from a
+  // cancelled/superseded utterance is ignored via the generation check.
+  const finish = (cb?: () => void) => {
+    if (settled || cancelled || gen !== speechGeneration) return;
+    settled = true;
+    window.clearTimeout(watchdog);
+    cb?.();
+  };
+  utter.onstart = () => { if (!cancelled && gen === speechGeneration) opts.onStart?.(); };
+  utter.onend = () => finish(() => opts.onEnd?.());
+  utter.onerror = () => finish(() => opts.onError?.());
+  // Watchdog: in headless/cloud Chrome speechSynthesis often never fires
+  // onend OR onerror (no voices, synthesis paused), which used to stall the
+  // guide forever on "Care Guide is speaking…". Estimated duration at
+  // ~2.5 words/sec + 1.5s buffer, 3s min, 25s max.
+  const words = opts.text.trim().split(/\s+/).filter(Boolean).length;
+  const watchdogMs = Math.min(25000, Math.max(3000, (words / 2.5) * 1000 + 1500));
+  const watchdog = window.setTimeout(() => finish(() => opts.onEnd?.()), watchdogMs);
   // Some browsers need a small delay after cancel() or the utterance is dropped.
   window.setTimeout(() => {
-    try { synth.speak(utter); } catch { opts.onError?.(); }
+    try {
+      if (synth.paused) synth.resume();
+      synth.speak(utter);
+    } catch { finish(() => opts.onError?.()); }
   }, 30);
-  return { cancel: () => { try { synth.cancel(); } catch { /* ignore */ } } };
+  return {
+    cancel: () => {
+      cancelled = true;
+      window.clearTimeout(watchdog);
+      try { synth.cancel(); } catch { /* ignore */ }
+    },
+  };
 }
 
 export function stopSpeaking(): void {
+  // Invalidate any in-flight utterance's watchdog/onend so a cancelled
+  // utterance can never advance the speech queue afterwards.
+  speechGeneration++;
   if (!speechSynthesisSupported()) return;
   try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
 }

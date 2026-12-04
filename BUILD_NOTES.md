@@ -127,3 +127,59 @@ Intentionally not voice-controlled:
 - Ratings/credentials are still never invented: every card shows "Be the First
   to Review" except Dushyant Viswanathan (5.0 / 1 rating, live capture Dec 4,
   2026, provenance shown).
+
+## Voice-flow fixes (2026-12-04)
+Found by a live browser check on cared-for.pages.dev: the guide's
+conversation worked but NEVER showed provider results, plus smaller bugs.
+The classic directory was unaffected (851 Primary Care in 21044).
+
+- BUG 1 (critical) — a bare "yes" at confirmLocation never ran the search.
+  Cause: guideReply's "yes" turn has no search of its own, and
+  VoiceGuide only called presentResults() when `turn.search` was truthy,
+  so the step became 'results' with results still null and no cards ever
+  rendered. Fix: `VoiceGuide.tsx` handleUserText now runs presentResults
+  whenever `turn.step === 'results'`, merging
+  `resolveResultsSearch(pendingRef, activeRef, turn.search)` (new pure
+  helper in `voice.ts`) — a turn with no search still yields the pending
+  search. The 'next' path got the same treatment: with no results on
+  screen but a pending/active search, `resolveNextSearch()` returns it and
+  the UI runs it instead of announcing results that don't exist.
+- BUG 2 — "I need a primary care doctor in 21044" lost the care type.
+  Cause: parseInput returned early on the ZIP match before categories
+  were checked. Fix: `voice.ts` parseInput extracts the ZIP but keeps
+  going — commands, then specialties/categories — and attaches the ZIP to
+  the returned intent (`zip?: string` on Intent). VoiceGuide applies any
+  carried ZIP first (validated against the 18 dataset ZIPs, navigates,
+  uses the new geo/label for the rest of the turn), and a location intent
+  that also carries a search confirms the new area (pending) or, if the
+  location was already confirmed, presents results immediately.
+- BUG 3 — speech synthesis could stall the guide forever. Cause:
+  speak() advanced only on utter.onend/onerror, which headless/cloud
+  Chrome often never fires, leaving the mic stuck on "Care Guide is
+  speaking…". Fix: `speech.ts` speak() has a watchdog timer that fires
+  onEnd exactly once after an estimated duration (words / ~2.5 per
+  second + 1.5s buffer, min 3s, max 25s), cleared on real onend/onerror;
+  synth.resume() is called if synth.paused before speaking; a generation
+  counter invalidates stale callbacks from cancelled/superseded
+  utterances. Verified no UI progression gates on speech completion:
+  presentResults sets results before speakSequence; queueDone is used
+  only for the call/directions actions, which intentionally speak "Calling
+  now" first and are now watchdog-bounded. The watchdog itself cannot be
+  tested in Node (no browser speech API) — verified by code inspection
+  and by the `resume` + `2026-12-04-voice-fixes` markers in the built
+  bundle; live-browser speech behaviour still needs a browser check.
+- BUG 4 (minor) — after switching to Español, the mount greeting bubble
+  and mic-error notes stayed in English. Fix: VoiceGuide now re-greets
+  in the new language when `lang` changes after mount (useEffect on
+  lang, skipping the initial mount), and mic notes are stored as a kind
+  ('noMic' | 'denied') and rendered from the current language's strings
+  at render time instead of a stale closure.
+- Also added `VOICE_LOGIC_VERSION = '2026-12-04-voice-fixes'`, rendered
+  as data-voice-logic on the guide, so a deployed bundle can be checked
+  for this fix set.
+
+Verification (2026-12-04): `npm run build` clean (dist JS 469.87 kB);
+`npm run test:voice` 49 passed, 0 failed (32 existing + 17 new);
+`npm run preview` on port 4174 serves voice home 200 and
+/providers.json 200 (2,832,058 B), and the served JS bundle contains
+the `2026-12-04-voice-fixes` marker (fresh build, not a stale server).
