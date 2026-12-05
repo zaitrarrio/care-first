@@ -183,3 +183,105 @@ Verification (2026-12-04): `npm run build` clean (dist JS 469.87 kB);
 `npm run preview` on port 4174 serves voice home 200 and
 /providers.json 200 (2,832,058 B), and the served JS bundle contains
 the `2026-12-04-voice-fixes` marker (fresh build, not a stale server).
+
+## Conversational assistant (2026-12-04)
+
+The Care Guide is now a full conversational assistant, not just a guided
+flow — voice + text, reachable everywhere, answering from the real data.
+The guided flow (kind of care → confirm location → 3 matches read aloud)
+is unchanged as the default opening; the assistant is an expansion.
+
+What was added:
+
+- **Persistent chat across the site** — the conversation (messages,
+  current search, results on screen, last-mentioned provider) lives in a
+  module session store (`src/lib/chatSession.ts`: messages, step,
+  pending/active search, results, shown, lastSpoken, lastMentionedIndex,
+  suggestions, greeted flag). The full-page guide
+  (`src/components/VoiceGuide.tsx`) and a new floating dock
+  (`src/components/AssistantDock.tsx`, rendered by `App.tsx` on every
+  non-voice view: landing, home, results, profile) share it through one
+  engine hook (`src/lib/useAssistantEngine.ts`, the former VoiceGuide
+  logic moved out verbatim, then extended). Closing the dock or
+  navigating never loses the conversation; only a page reload restarts
+  it. Mic state and the speech queue stay local to whichever mount is
+  active and stop on unmount.
+- **Search from chat** — natural language, same search code as the
+  directory (no second implementation): category, specialty, provider
+  name, ZIP + radius, accepting-new-patients, gender, language. Results
+  render as real provider cards inside the chat (shared
+  `src/components/AssistantResultCard.tsx`, now with a visible 1/2/3
+  number so "the second one" has something to point at) with a "See all
+  in the directory" action that opens the classic results view with the
+  same search applied (`searchRequestToDirectory` in assistant.ts maps a
+  chat search onto the results URL: modal categories as
+  `categoryId:itemLabel`, specialty/name as free-text query, which the
+  directory's query matches against names and specialty text).
+- **Navigate from chat** — "show me the map", "go to the directory",
+  "see all in the directory", "open the first/second one's profile",
+  "show the profile for [name]", "back to the guide", "change my
+  location to [ZIP]" (existing ZIP handling), "switch to Spanish /
+  English". These actually navigate via App's `navigate()` (URL state),
+  not just talk about it. Navigation replies are text in the transcript;
+  the spoken confirmation may be cut when the view unmounts (speech
+  stops on unmount by design).
+- **Query the data** — new pure answer layer `src/lib/assistant.ts`:
+  counts ("how many dentists near 21044?"), phone/address/accepting
+  lookups by ordinal ("the second one's phone?") or by name
+  (token-scored name matching — every query token must hit, so "Tin M
+  Oo" does not match every "Moore"), closest-provider comparison. Every
+  number/name/phone/address comes from providers.json. Unanswerable
+  questions get an honest answer: in-network status (guest never sees
+  it), ratings (not in the data — "Be the First to Review", except the
+  one live-captured rating, resolved by NPI from the dataset), missing
+  phone numbers, unknown names (graceful fallback + offer to rephrase).
+- **Inform** — site questions answered from the real scope: what the
+  directory covers (5,641 providers, 7,298 locations, 18 ZIPs, last
+  updated 2026-09-22), what the 40 networks mean and why guests see no
+  in-network badge, how filters/sort/map work (pins at ZIP centroids),
+  what "Be the First to Review" means, guest limitations, and a short
+  paraphrased disclaimer (original wording — no CareFirst/Zelis text or
+  logos).
+- **Voice throughout** — speech recognition + spoken replies for answers,
+  not just the guided flow; the speech.ts watchdog is untouched, mic
+  stays big and obvious (full-size on the guide, compact in the dock),
+  voice on/off toggle in both places, text input always available.
+- **Conversation memory** — the engine remembers the current search, the
+  last results, which provider was mentioned, and the confirmed
+  location, so "call the first one", "what's the second one's phone?",
+  "show me more", and "which is closest?" all resolve against the right
+  context. Contextual quick-reply chips follow the last answer (next /
+  call / directions / see all / nearer / farther after results; show
+  them after a count; view profile / call / directions after a lookup).
+- **New intents in `voice.ts`** (all checked before the generic commands
+  and categories, so "how many dentists" and "is X accepting" are not
+  swallowed as a category/refinement): `navigate` (map/results/directory/
+  guide/profile), `count`, `lookup` (phone/address/accepting/closest),
+  `about` (coverage/networks/filters/reviews/guest/disclaimer/general),
+  `language`. Ordinals (`first`…`sixth`) are parsed on every intent and
+  carried on commands too ("call the second one"). The guided flow and
+  `guideReply` are untouched — new intents are handled by the engine
+  before it.
+- `VOICE_LOGIC_VERSION` bumped to `2026-12-04-assistant`, rendered as
+  `data-voice-logic` on the guide and the dock panel.
+
+Tests: `scripts/smoke-voice.mjs` now compiles `assistant.ts` as CommonJS
+in a second temp tree (data.ts imports JSON, which Node ESM cannot load
+without import attributes but CJS require handles; tsc does not copy
+JSON, so src/data is copied into the temp tree; TS 7 removed the
+`node10` moduleResolution value, so it is omitted). 126 passed, 0
+failed (49 existing + 77 new): 40 new intent checks, 25 fixture
+assistant checks, 8 real-dataset checks (PC 851, cardio 80, derm 42,
+psychiatry 155, dental 2 within 10 mi of 21044; name lookups resolve
+Tin M Oo → 1184612889 and Aasma Sheikh → 1952417677).
+
+Verification (2026-12-04): `npm run build` clean (dist JS 504.72 kB);
+`npm run test:voice` 126 passed, 0 failed; `npm run preview` on port
+4175 serves voice home 200, results 200, /providers.json 200
+(2,832,058 B); the served JS bundle contains the
+`2026-12-04-assistant` marker plus `assistant-fab`, `Ask Care Guide`,
+and `See all in the directory` (fresh build, not a stale server), and
+parses cleanly under `node --check`. No new dependencies, no backend,
+no dataset or palette changes. Not verified: live-browser behaviour —
+voice recognition, spoken replies, the dock opening on a results page,
+and the end-to-end chat flows still need a real browser check.

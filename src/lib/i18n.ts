@@ -38,6 +38,9 @@ export interface UiStrings {
   backToGuide: string;
   guideName: string;
   guideRole: string;
+  askGuide: string;
+  closeChat: string;
+  seeAllResults: string;
 }
 
 export const STRINGS: Record<Lang, UiStrings> = {
@@ -77,6 +80,9 @@ export const STRINGS: Record<Lang, UiStrings> = {
     backToGuide: 'Back to Care Guide',
     guideName: 'Care Guide',
     guideRole: 'Your friendly guide to finding care',
+    askGuide: 'Ask Care Guide',
+    closeChat: 'Close chat',
+    seeAllResults: 'See all in the directory',
   },
   es: {
     tapToTalk: 'Toca para hablar',
@@ -114,6 +120,9 @@ export const STRINGS: Record<Lang, UiStrings> = {
     backToGuide: 'Volver a tu guía',
     guideName: 'Guía de cuidado',
     guideRole: 'Tu guía amable para encontrar atención',
+    askGuide: 'Pregunta a tu guía',
+    closeChat: 'Cerrar chat',
+    seeAllResults: 'Ver todos en el directorio',
   },
 };
 

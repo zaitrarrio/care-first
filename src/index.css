@@ -329,7 +329,10 @@ main { flex: 1; }
 .voice-results-head h2 { font-size: 24px; color: var(--ink); margin: 4px 0 2px; }
 .voice-results-head .count-sub { margin: 0 0 14px; }
 .voice-card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
-.voice-card { background: #fff; border: 2px solid var(--border); border-radius: 24px; padding: 22px; box-shadow: var(--shadow-sm); transition: border-color 0.2s ease, box-shadow 0.2s ease; }
+.voice-card { background: #fff; border: 2px solid var(--border); border-radius: 24px; padding: 22px; box-shadow: var(--shadow-sm); transition: border-color 0.2s ease, box-shadow 0.2s ease; position: relative; }
+.voice-card-index { position: absolute; top: 14px; right: 18px; font-size: 13px; font-weight: 700; color: var(--muted); background: var(--sky-100); border: 1px solid var(--border); border-radius: 999px; min-width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; }
+.voice-suggestions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+.chip-suggested { border-color: var(--accent); background: var(--sky-100); }
 .voice-card.speaking-now { border-color: var(--accent); box-shadow: 0 0 0 4px var(--sky-200), var(--shadow); }
 .voice-card-top { display: flex; gap: 16px; align-items: flex-start; }
 .voice-photo { width: 72px; height: 72px; min-width: 72px; font-size: 24px; }
@@ -337,6 +340,52 @@ main { flex: 1; }
 .voice-followups { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
 .voice-refine-chips { justify-content: flex-start; margin-top: 14px; }
 .voice-footer-actions { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; justify-content: center; padding-top: 8px; }
+
+/* ============ Floating assistant dock (classic views) ============ */
+.assistant-fab {
+  position: fixed; right: 20px; bottom: 20px; z-index: 80;
+  width: 64px; height: 64px; border-radius: 50%; border: none;
+  background: var(--accent); color: #fff; font-size: 30px; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 10px 30px rgba(47, 127, 208, 0.45);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.assistant-fab:hover { transform: scale(1.06); background: var(--accent-dark); }
+.assistant-panel {
+  position: fixed; right: 20px; bottom: 96px; z-index: 80;
+  width: min(430px, calc(100vw - 24px));
+  height: min(600px, calc(100vh - 140px));
+  background: #fff; border: 1px solid var(--border); border-radius: 24px;
+  box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden;
+  animation: bubble-in 0.25s ease;
+}
+.assistant-panel-head {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--sky-100); border-bottom: 1px solid var(--border);
+  padding: 12px 14px; flex-shrink: 0;
+}
+.assistant-panel-avatar { color: var(--accent); font-size: 22px; }
+.assistant-panel-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.assistant-panel-title strong { color: var(--ink); font-size: 16px; }
+.assistant-panel-title span { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assistant-panel-close { background: none; border: none; font-size: 26px; line-height: 1; color: var(--muted); padding: 2px 8px; }
+.assistant-panel-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.assistant-chat .bubble { max-width: 92%; font-size: 15px; padding: 11px 14px; }
+.assistant-mini-results h2 { font-size: 18px; color: var(--ink); margin: 0 0 10px; }
+.assistant-mini-results .voice-card { padding: 16px; border-radius: 20px; }
+.assistant-mini-results .voice-photo { width: 52px; height: 52px; min-width: 52px; font-size: 18px; }
+.assistant-mini-results .voice-card-name { font-size: 17px; }
+.assistant-mini-results .pc-specialty, .assistant-mini-results .pc-address, .assistant-mini-results .pc-phone { font-size: 14px; }
+.assistant-panel-foot { border-top: 1px solid var(--border); padding: 12px 14px; flex-shrink: 0; background: #fff; }
+.assistant-mic-row { display: flex; gap: 10px; align-items: center; }
+.mic-btn-sm { width: 52px; height: 52px; min-width: 52px; }
+.mic-btn-sm .mic-icon { font-size: 24px; }
+.mic-btn-sm .mic-ring { inset: -4px; }
+.assistant-input-row { display: flex; gap: 8px; flex: 1; min-width: 0; }
+.assistant-input-row .voice-input { padding: 11px 16px; font-size: 15px; }
+.assistant-mic-status { font-size: 14px; margin: 8px 0 0; text-align: center; }
+.assistant-quick-chips { justify-content: flex-start; margin-top: 10px; }
+.assistant-quick-chips .chip { padding: 8px 14px; font-size: 14px; }
 
 @media (max-width: 640px) {
   body { font-size: 17px; }
@@ -351,7 +400,7 @@ main { flex: 1; }
   .voice-tools { flex-direction: row; align-items: center; }
 }
 @media print {
-  .site-header, .site-footer, .profile-actions, .back-link, .voice-mic-area, .voice-input-row, .voice-chips { display: none !important; }
+  .site-header, .site-footer, .profile-actions, .back-link, .voice-mic-area, .voice-input-row, .voice-chips, .assistant-fab, .assistant-panel { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }

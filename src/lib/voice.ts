@@ -28,7 +28,16 @@ export type IntentKind =
   | 'specialty'
   | 'providerName'
   | 'location'
+  | 'navigate'
+  | 'count'
+  | 'lookup'
+  | 'about'
+  | 'language'
   | 'unknown';
+
+export type NavigateTarget = 'map' | 'results' | 'directory' | 'guide' | 'profile';
+export type LookupKind = 'phone' | 'address' | 'accepting' | 'closest';
+export type AboutTopic = 'coverage' | 'networks' | 'filters' | 'reviews' | 'guest' | 'disclaimer' | 'general';
 
 export interface Intent {
   kind: IntentKind;
@@ -41,6 +50,19 @@ export interface Intent {
    * accepting) without naming a new kind of care — the UI should refine the
    * current results in place instead of restarting the flow. */
   refinementOnly?: boolean;
+  /** Navigation target, when kind is 'navigate'. */
+  navigateTarget?: NavigateTarget;
+  /** 0-based result index for "first/second/third one", when present. */
+  ordinal?: number;
+  /** What to look up, when kind is 'lookup'. */
+  lookupKind?: LookupKind;
+  /** Site question topic, when kind is 'about'. */
+  aboutTopic?: AboutTopic;
+  /** Language to switch the guide to, when kind is 'language'. */
+  languageTarget?: Lang;
+  /** Provider name as spoken (already lower-cased/normalised), for lookups
+   * and "show the profile for …". */
+  nameQuery?: string;
   raw: string;
 }
 
@@ -157,7 +179,7 @@ const LANGUAGES: { re: RegExp; language: string }[] = [
 
 /** Voice-flow logic version — rendered as a data attribute on the guide so
  * a deployed bundle can be checked for this fix set. */
-export const VOICE_LOGIC_VERSION = '2026-12-04-voice-fixes';
+export const VOICE_LOGIC_VERSION = '2026-12-04-assistant';
 
 /** Merge a guide turn's search into the pending/active search. A turn with
  * no search of its own (e.g. a bare "yes" at confirmLocation) still yields
@@ -185,25 +207,28 @@ export function resolveNextSearch(
   return null;
 }
 
-export function parseInput(rawText: string, _lang: Lang): Intent {
-  const text = norm(rawText);
-  const raw = rawText.trim();
-  if (!text) return { kind: 'unknown', raw };
+// --- Ordinals ("first/second/third one") resolve against the results on
+// screen. 0-based, so "first" is index 0. ---
+const ORDINALS: { re: RegExp; index: number }[] = [
+  { re: /\b(first|1st)\b/, index: 0 },
+  { re: /\b(second|2nd)\b/, index: 1 },
+  { re: /\b(third|3rd)\b/, index: 2 },
+  { re: /\b(fourth|4th)\b/, index: 3 },
+  { re: /\b(fifth|5th)\b/, index: 4 },
+  { re: /\b(sixth|6th)\b/, index: 5 },
+];
 
-  // Extract a ZIP but do NOT return early: an utterance naming both a care
-  // type and a ZIP ("primary care doctor in 21044") used to lose the care
-  // type here and the guide just asked what kind of care was needed.
-  const zipMatch = text.match(/\b(\d{5})\b/);
-  const zip = zipMatch ? zipMatch[1] : undefined;
-  const withZip = zip ? { zip } : {};
-
-  for (const c of COMMANDS) {
-    if (c.re.test(text)) return { kind: 'command', command: c.command, ...withZip, raw };
+function parseOrdinal(text: string): number | undefined {
+  for (const o of ORDINALS) {
+    if (o.re.test(text)) return o.index;
   }
+  return undefined;
+}
 
-  // Refinements ("a female doctor", "someone who speaks Spanish", "accepting
-  // new patients") are searched as a primary-care request with filters when
-  // no category was named, and as filters when one was.
+// --- Search extraction (shared by the guided flow and the count intent) ---
+// Returns a SearchRequest plus which kind of match produced it, or null when
+// the text names no care type, specialty, or refinement.
+function extractSearchRequest(text: string): { search: SearchRequest; kind: 'specialty' | 'category' } | null {
   const refinement: SearchRequest = {};
   if (/\b(female|woman|mujer|doctora)\b/.test(text)) refinement.gender = 'Female';
   if (/\b(male|man|hombre)\b/.test(text) && !/\bfemale\b/.test(text)) refinement.gender = 'Male';
@@ -215,16 +240,163 @@ export function parseInput(rawText: string, _lang: Lang): Intent {
 
   for (const s of SPECIALTIES) {
     if (s.re.test(text)) {
-      return { kind: 'specialty', search: { specialty: s.specialty, categoryLabel: s.label, ...refinement }, ...withZip, raw };
+      return { search: { specialty: s.specialty, categoryLabel: s.label, ...refinement }, kind: 'specialty' };
     }
   }
   for (const c of CATEGORIES) {
     if (c.re.test(text)) {
-      return { kind: 'category', search: { categoryId: c.categoryId, categoryLabel: c.label, ...refinement }, ...withZip, raw };
+      return { search: { categoryId: c.categoryId, categoryLabel: c.label, ...refinement }, kind: 'category' };
     }
   }
   if (hasRefinement) {
-    return { kind: 'category', search: { categoryId: 'primary-care', categoryLabel: 'Primary Care', ...refinement }, refinementOnly: true, ...withZip, raw };
+    return { search: { categoryId: 'primary-care', categoryLabel: 'Primary Care', ...refinement }, kind: 'category' };
+  }
+  return null;
+}
+
+// --- Provider-name extraction for lookups and "show the profile for …" ---
+// Strips the question/command phrasing around the name and returns the
+// remaining words, or undefined when nothing name-like is left.
+function extractNameQuery(text: string): string | undefined {
+  let t = text;
+  // Note: norm() turns apostrophes into spaces, so "what's" arrives here
+  // as "what s" and "who's" as "who s".
+  // "what's the phone number for X" / "what is the address of X" / "is X
+  // accepting new patients" / "show the profile for X" / "call X"
+  t = t.replace(/^(what s|whats|what is|dime|cu[aá]l es|cual es|dame)\b.*?\b(phone|telephone|tel[eé]fono|number|n[uú]mero|address|direcci[oó]n)\b (for|of|de|del) /i, '');
+  t = t.replace(/^(is|are|est[aá]) /i, '');
+  t = t.replace(/ (accepting|acepta).*/i, '');
+  t = t.replace(/^(show|open|view|muestra|abre|ver)( me)? (the )?(profile|perfil) (for|of|de|del) /i, '');
+  t = t.replace(/^(call|llamar|llama) /i, '');
+  t = t.replace(/\b(profile|perfil|phone|telephone|tel[eé]fono|address|direcci[oó]n|number|n[uú]mero)\b.*$/i, '');
+  t = t.replace(/^(the|dr|doctor|dra|doctora|el|la) /i, '').trim();
+  // "the first one" style ordinals are not names.
+  if (!t || /\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd)\b/.test(t)) return undefined;
+  // A name needs at least two words, or one word of 3+ letters that is not
+  // a leftover question word.
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return undefined;
+  if (words.length === 1 && words[0].length < 3) return undefined;
+  if (/^(for|of|de|del|that|this|one|uno|una|me|please|por favor)$/.test(words.join(' '))) return undefined;
+  return words.join(' ');
+}
+
+// --- Conversational-assistant intents (checked before the generic commands
+// and the guided-flow categories, because phrases like "how many dentists"
+// or "is X accepting new patients" would otherwise match a category or a
+// refinement and lose the question). ---
+
+function parseLanguageSwitch(text: string): Lang | undefined {
+  const m = text.match(/\b(switch|change|cambia|quiero|switch to|change to)\b.*\b(spanish|english|espa[nñ]ol|ingl[eé]s)\b/);
+  if (m) {
+    const w = m[2];
+    return /spanish|espa/.test(w) ? 'es' : 'en';
+  }
+  const m2 = text.match(/\b(speak|habla|hable)\b.*\b(spanish|english|espa[nñ]ol|ingl[eé]s)\b/);
+  if (m2) {
+    const w = m2[2];
+    return /spanish|espa/.test(w) ? 'es' : 'en';
+  }
+  return undefined;
+}
+
+function parseNavigate(text: string, ordinal: number | undefined): { target: NavigateTarget; nameQuery?: string } | null {
+  if (/\b(map view|show|open|see|view|go to).*\bmap\b/.test(text) || /\bmap view\b/.test(text)) {
+    return { target: 'map' };
+  }
+  if (/\b(back to|go back to|return to|volver a)( the)? (care )?guide\b/.test(text) || /\bback to (the )?guide\b/.test(text)) {
+    return { target: 'guide' };
+  }
+  if (/\bprofile\b/.test(text) && (/\b(open|show|view|muestra|abre|ver)\b/.test(text) || ordinal !== undefined)) {
+    const name = extractNameQuery(text);
+    return { target: 'profile', nameQuery: name };
+  }
+  if (/\bsee all\b/.test(text) || /\bshow.*\bresults\b/.test(text)) {
+    return { target: 'results' };
+  }
+  if (/\b(go to|open|show|browse|take me to|see|ir a|ver)( the| all)? (full )?directory\b/.test(text) || /\bbrowse the (full )?directory\b/.test(text)) {
+    return { target: 'directory' };
+  }
+  if (/\b(directory home|go home|back home)\b/.test(text)) {
+    return { target: 'directory' };
+  }
+  return null;
+}
+
+function parseAbout(text: string): AboutTopic | null {
+  if (/\b(networks?|in-network|in network|insurance|plans?)\b/.test(text)) return 'networks';
+  if (/\b(reviews?|ratings?|stars|estrellas|opiniones)\b/.test(text)) return 'reviews';
+  if (/\b(sign in|log in|sign-in|login|account|guest|invitado|cuenta)\b/.test(text)) return 'guest';
+  if (/\b(official|disclaimer|are you carefirst|is this (the )?(real|official)|real carefirst|es esto oficial)\b/.test(text)) return 'disclaimer';
+  if (/\b(filters?|sorts?|map|how (do|can|to) i (use|find|search|filter|sort)|c[oó]mo (uso|busco|filtro))\b/.test(text)) return 'filters';
+  if (/\b(what (does|do)|which) (areas|zip codes|places|providers|coverage).*(cover|include)|what.*\bcover(age)?\b|\bwhat zip codes\b|\bqu[eé] zonas\b/.test(text)) return 'coverage';
+  if (/\b(what is this|tell me about (this|the) (site|directory)|about this (site|directory)|qu[eé] es esto)\b/.test(text)) return 'general';
+  return null;
+}
+
+export function parseInput(rawText: string, _lang: Lang): Intent {
+  const text = norm(rawText);
+  const raw = rawText.trim();
+  if (!text) return { kind: 'unknown', raw };
+
+  // Extract a ZIP but do NOT return early: an utterance naming both a care
+  // type and a ZIP ("primary care doctor in 21044") used to lose the care
+  // type here and the guide just asked what kind of care was needed.
+  const zipMatch = text.match(/\b(\d{5})\b/);
+  const zip = zipMatch ? zipMatch[1] : undefined;
+  const withZip = zip ? { zip } : {};
+  const ordinal = parseOrdinal(text);
+
+  // "Switch to Spanish" / "cambia a español" — before the language
+  // refinement ("someone who speaks Spanish") can claim the word.
+  const langSwitch = parseLanguageSwitch(text);
+  if (langSwitch) return { kind: 'language', languageTarget: langSwitch, ...withZip, raw };
+
+  // Navigation: map, directory, results, back to the guide, a profile.
+  const nav = parseNavigate(text, ordinal);
+  if (nav) {
+    return { kind: 'navigate', navigateTarget: nav.target, nameQuery: nav.nameQuery, ordinal, ...withZip, raw };
+  }
+
+  // "How many dentists are there near 21044?" — a count question, not a
+  // new search. The search part is extracted with the same rules as the
+  // guided flow, so counts and searches always agree.
+  if (/\bhow many\b/.test(text) || /\bare there any\b/.test(text) || /\bcu[aá]ntos\b/.test(text)) {
+    const found = extractSearchRequest(text);
+    return { kind: 'count', search: found?.search, ...withZip, raw };
+  }
+
+  // Lookups against the data: phone / address / accepting / closest.
+  if (/\b(which|who) is (the )?(closest|nearest)\b/.test(text) || /\bclosest (one|provider|doctor|dentist)\b/.test(text) || /\bwho s (the )?closest\b/.test(text) || /\bcu[aá]l (es el|est[aá]) m[aá]s cercano\b/.test(text)) {
+    return { kind: 'lookup', lookupKind: 'closest', ordinal, ...withZip, raw };
+  }
+  if ((/\b(is|are)\b/.test(text) && /\baccepting\b/.test(text)) || (/\baccepting\b/.test(text) && ordinal !== undefined)) {
+    return { kind: 'lookup', lookupKind: 'accepting', ordinal, nameQuery: extractNameQuery(text), ...withZip, raw };
+  }
+  if (/\b(phone|telephone|tel[eé]fono)\b/.test(text) || (/\bnumber\b/.test(text) && /\b(for|of)\b/.test(text))) {
+    return { kind: 'lookup', lookupKind: 'phone', ordinal, nameQuery: extractNameQuery(text), ...withZip, raw };
+  }
+  if (/\b(address|direcci[oó]n)\b/.test(text) || /\bwhere is\b/.test(text) || /\bwhere s\b/.test(text)) {
+    return { kind: 'lookup', lookupKind: 'address', ordinal, nameQuery: extractNameQuery(text), ...withZip, raw };
+  }
+
+  // Site questions: coverage, networks, filters/sort/map, reviews, guest
+  // sign-in, disclaimer, and what this site is.
+  const about = parseAbout(text);
+  if (about) return { kind: 'about', aboutTopic: about, ...withZip, raw };
+
+  for (const c of COMMANDS) {
+    if (c.re.test(text)) return { kind: 'command', command: c.command, ordinal, ...withZip, raw };
+  }
+
+  // Refinements ("a female doctor", "someone who speaks Spanish", "accepting
+  // new patients") are searched as a primary-care request with filters when
+  // no category was named, and as filters when one was.
+  const found = extractSearchRequest(text);
+  if (found) {
+    const refinementOnly = found.kind === 'category' && found.search.categoryId === 'primary-care'
+      && !/\b(primary care|family doctor|family medicine|family practice|internal medicine|general doctor|regular doctor|checkup|check-up|doctor|physician|pediatric|pediatra|médico de cabecera|médico|medicina familiar|medicina interna|chequeo|doctor de cabecera)/.test(text);
+    return { kind: found.kind, search: found.search, refinementOnly: refinementOnly || undefined, ...withZip, raw };
   }
 
   // Two or more words that matched nothing else: treat as a provider name.
@@ -273,11 +445,11 @@ export function guideReply(intent: Intent, ctx: FlowContext, lang: Lang): GuideT
       return {
         step: ctx.step,
         speak: t(lang,
-          'You can ask me for a primary care doctor, a dentist, urgent care, a therapist, or a specialist by name. You can also say "nearer", "next", "call", or "start over".',
-          'Puedes pedirme un médico de cabecera, un dentista, atención urgente, un terapeuta o un especialista por nombre. También puedes decir "más cerca", "siguiente", "llamar" o "empezar de nuevo".'),
+          'You can ask me for a primary care doctor, a dentist, urgent care, a therapist, or a specialist by name. You can also ask how many there are, ask for a phone number or address, ask me to show the map or open a profile, or say "nearer", "next", "call", or "start over".',
+          'Puedes pedirme un médico de cabecera, un dentista, atención urgente, un terapeuta o un especialista por nombre. También puedes preguntar cuántos hay, pedir un teléfono o una dirección, pedirme que muestre el mapa o abra un perfil, o decir "más cerca", "siguiente", "llamar" o "empezar de nuevo".'),
         text: t(lang,
-          'Here is what I can do: find primary care, dental, urgent care, behavioral health, vision, pharmacy, or a specialist by name. Say "nearer" or "farther" to change the distance, "next" for more results, "call" to call the first result, or "start over" any time.',
-          'Esto es lo que puedo hacer: buscar atención primaria, dental, urgencias, salud mental, visión, farmacia o un especialista por nombre. Di "más cerca" o "más lejos" para cambiar la distancia, "siguiente" para ver más, "llamar" para llamar al primer resultado, o "empezar de nuevo" en cualquier momento.'),
+          'Here is what I can do: find primary care, dental, urgent care, behavioral health, vision, pharmacy, or a specialist by name. Ask "how many dentists near 21044?" for a count, "what\'s the phone number for the first one?" for details, or "show me the map" / "open the first one\'s profile" to move around. Say "nearer" or "farther" to change the distance, "next" for more results, "call" to call the first result, or "start over" any time.',
+          'Esto es lo que puedo hacer: buscar atención primaria, dental, urgencias, salud mental, visión, farmacia o un especialista por nombre. Pregunta "¿cuántos dentistas hay cerca de 21044?" para un conteo, "¿cuál es el teléfono del primero?" para detalles, o "muéstrame el mapa" / "abre el perfil del primero" para moverte. Di "más cerca" o "más lejos" para cambiar la distancia, "siguiente" para ver más, "llamar" para llamar al primer resultado, o "empezar de nuevo" en cualquier momento.'),
       };
     }
     if (intent.command === 'repeat') {

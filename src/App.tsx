@@ -9,6 +9,7 @@ import Profile from './components/Profile';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import VoiceGuide from './components/VoiceGuide';
+import AssistantDock from './components/AssistantDock';
 
 // 'voice' is the default landing: the voice-first Care Guide. 'landing' is
 // kept for the classic Find Care intro page (?view=landing); 'home' is the
@@ -174,6 +175,19 @@ export default function App() {
           providers={providers}
           state={state}
           navigate={navigate}
+        />
+      )}
+      {/* The assistant follows the visitor: on the classic views it lives
+          behind a floating button that opens a docked chat panel. The
+          conversation is shared with the full-page guide via the session
+          store, so navigating never loses it. */}
+      {state.view !== 'voice' && (
+        <AssistantDock
+          providers={providers}
+          state={state}
+          navigate={navigate}
+          lang={lang}
+          onLangChange={setLang}
         />
       )}
       <Footer />
