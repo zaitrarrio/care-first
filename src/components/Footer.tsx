@@ -38,7 +38,7 @@ export default function Footer() {
             an interpreter when you call a provider’s office.
           </p>
         </details>
-        <p className="footer-copy">CareFirst Provider Directory — unofficial demonstration clone. Data last updated {DATA_LAST_UPDATED}.</p>
+        <p className="footer-copy">Smart Health — unofficial demonstration clone. Data last updated {DATA_LAST_UPDATED}.</p>
       </div>
     </footer>
   );

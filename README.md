@@ -1,4 +1,4 @@
-# CareFirst Provider Directory — Unofficial Clone (voice-first branch)
+# Smart Health (voice-first branch)
 
 A demonstration recreation of the CareFirst "Find Care" provider-directory **guest
 flow** (landing → Continue Without Signing In → directory home → search results →

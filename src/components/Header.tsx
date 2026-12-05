@@ -12,8 +12,8 @@ export default function Header({ onHome, onLogin, network, lang, onLangChange }:
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <header className="site-header">
-      <button className="wordmark" onClick={onHome} aria-label="CareFirst directory home">
-        <span className="wordmark-care">CareFirst</span>
+      <button className="wordmark" onClick={onHome} aria-label="Smart Health home">
+        <span className="wordmark-care">Smart Health</span>
         <span className="wordmark-sub">Provider directory</span>
       </button>
       <div className="header-right">

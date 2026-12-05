@@ -2,7 +2,7 @@ export default function Landing({ onContinue, onLogin }: { onContinue: () => voi
   return (
     <main className="landing" id="main">
       <div className="landing-inner">
-        <div className="landing-wordmark">CareFirst <span>Provider directory</span></div>
+        <div className="landing-wordmark">Smart Health <span>Provider directory</span></div>
         <h1 tabIndex={-1}>Find care</h1>
         <p className="landing-copy">
           Search for doctors, facilities, and other care providers near you. If you are a
