@@ -1,9 +1,9 @@
 // Voice-first home: a warm conversational guide ("Care Guide") that talks
-// the user through finding care. SpeechRecognition listens, speechSynthesis
-// speaks every reply out loud (the Nov 2025 prototype failed exactly here:
+// the user through finding care. Gemini Live listens and speaks every
+// reply out loud (the Nov 2025 prototype failed exactly here:
 // transcription only, no spoken reply — this screen never does that).
-// Everything the voice can do is also tappable/typable, so a browser without
-// speech support still works fully.
+// Everything the voice can do is also tappable/typable, so a browser
+// without voice support still works fully.
 //
 // The conversation logic lives in useAssistantEngine (shared with the
 // floating AssistantDock on the directory views); this file is the
@@ -37,7 +37,7 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
     ? hour < 12 ? 'Buenos días' : hour < 17 ? 'Buenas tardes' : 'Buenas noches'
     : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
-  const micLabel = engine.mic === 'listening' ? s.listening : engine.mic === 'thinking' ? s.thinking : engine.mic === 'speaking' ? s.speaking : s.tapToTalk;
+  const micLabel = engine.mic === 'listening' ? s.listening : engine.mic === 'thinking' ? s.thinking : engine.mic === 'speaking' ? s.speaking : engine.mic === 'connecting' ? s.connecting : s.tapToTalk;
   const shownResults = session.results?.slice(0, session.shown) ?? [];
 
   return (

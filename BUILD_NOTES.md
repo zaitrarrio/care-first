@@ -285,3 +285,194 @@ parses cleanly under `node --check`. No new dependencies, no backend,
 no dataset or palette changes. Not verified: live-browser behaviour —
 voice recognition, spoken replies, the dock opening on a results page,
 and the end-to-end chat flows still need a real browser check.
+
+## Show-them fix + minors (2026-12-04)
+
+Found by the live iPhone check of the assistant build (5 of 6 flows
+passed; this was the one failure).
+
+- **Typed "show them" after a count did nothing useful.** Repro: "how
+  many dentists near 21044?" → "I found 2 Dental … Say "show them" and
+  I'll list the closest ones." → "show them" → the parser fell through
+  to `providerName` ("show them" as a name query), so "yes" then searched
+  for it literally: 0 providers. The "Show them" button worked because
+  it calls the engine directly. Fix: a new `showResults` command in
+  `voice.ts` (anchored to the whole utterance — "show me dentists" still
+  parses as a dental search, "show me the map" still navigates), and the
+  engine runs the pending/active search for it, exactly like the button
+  (`resolveNextSearch` + `presentResults`). Variants covered: "show them",
+  "show me", "list them", "show me them", "muéstralos". Regression test:
+  count → "show them" resolves the counted dental search and runs 2
+  real providers on the dataset.
+- **Double period on profile opens.** "Opening the profile for Maryland
+  Sleep Doc Inc.." — org names end in a period already. New
+  `endSentence()` helper in `format.ts` (appends a period only when the
+  text lacks terminal punctuation), used by the three profile-open
+  messages in the engine and the phone-lookup "I don't have a phone
+  number listed for …" reply in `assistant.ts`. Tested in the smoke
+  script via the compiled `format.js`.
+- **"Back to search results" from a chat-opened profile lost the list.**
+  The profile opened with the voice view's empty search state, so Back
+  returned to the unfiltered directory (5,238). Fix: the engine's
+  `openProfile()` now carries the chat's current search into the app
+  state (`searchRequestToDirectory`), so Back returns to the list the
+  chat was showing. With no chat search active the mapping is empty and
+  behaviour is unchanged. Caveat: browser-back via the URL still loses
+  it — profile URLs don't serialise the search; only the in-app back
+  link carries it.
+- **Scope wording.** The assistant said the directory covers "Howard
+  County, Maryland and nearby areas — 18 ZIP codes", while the page
+  footer said "Maryland, Washington, D.C., and parts of Virginia". The
+  data really is 18 Howard-area ZIPs, so the footer was narrowed to
+  match the data (the assistant was the honest one).
+
+## Gemini Live voice (2026-12-04)
+
+The voice layer is now Gemini Live, per the user's direction: "use
+gemini live for voice do not use web audio". The old
+SpeechRecognition + speechSynthesis layer (`src/lib/speech.ts`) is
+deleted. **There is no Web Audio anywhere in the new voice path** — no
+AudioContext, no AudioWorklet, no ScriptProcessor, no Analyser. Verified
+in the built bundle: 0 occurrences of `AudioContext`,
+`webkitAudioContext`, `AudioWorklet`, `ScriptProcessorNode`,
+`AnalyserNode`, `speechSynthesis`, `SpeechRecognition`.
+
+### Step 1 findings (research)
+
+- **Key: stored and LIVE, but not retrievable.** The workspace holds a
+  Gemini credential (`custom.gemini` in the vault). Verified live via
+  the surrogate flow without ever seeing the value: `GET /v1beta/models`
+  returned HTTP 200 with 67 models, including `models/gemini-4-live`
+  and `models/gemini-3.8-live`. The vault never hands the raw key back
+  to an agent (only an `hsurr:` surrogate, swapped by the proxy), so
+  the Pages secret below must be set by supplying the key transiently
+  — it cannot be extracted from the vault by any agent.
+- **Model: `gemini-4-live`** (current per Google's official docs, Dec
+  2026 — all ephemeral-token examples use it; released Dec 2, 2026).
+  `gemini-3.8-live` is the proven fallback: gia-relay runs it in
+  production, and it is also available to this key. Override with the
+  `GEMINI_LIVE_MODEL` env var on the Pages project.
+- **Auth: ephemeral tokens, confirmed in the official docs.**
+  `POST https://generativelanguage.googleapis.com/v1beta/auth_tokens`
+  with `x-goog-api-key`, body `{uses: 1, expireTime, newSessionExpireTime}`
+  (defaults: 1 min to start a session, 30 min to send messages;
+  resuming with the same token does not count against `uses: 1`). The
+  browser connects to the constrained endpoint
+  `BidiGenerateContentConstrained?access_token=<token>`. No WebSocket
+  proxy is needed — client-to-server is Google's documented pattern.
+- **Proven patterns reused:** gia-relay's `src/gemini.ts` (setup frame,
+  16 kHz PCM in / 24 kHz PCM out, transcripts, barge-in, goAway +
+  resumption, 14-min refresh, SPEAK:-turn read-aloud rule) and
+  muse-clone's `worker/src/voice-live.ts` (same wire facts). The
+  browser client in muse-clone used Web Audio throughout, so it was
+  read for the protocol only — capture/playback here are new,
+  Web-Audio-free implementations.
+
+### Architecture
+
+- **Token endpoint:** `functions/api/live-token.ts` (Cloudflare Pages
+  Function, deployed with the site — `wrangler pages deploy` picks up
+  `./functions` automatically). `GET /api/live-token` mints one token
+  (`uses: 1`, +30 min expiry, +1 min new-session window) with the
+  server-side key and returns `{token, expireTime,
+  newSessionExpireTime, model}`. No key ever reaches the browser.
+  Security note (in the file and here): the endpoint is unauthenticated
+  by design for this demo — anyone who finds it can mint tokens against
+  the project's Gemini quota. Each token is single-use and 30 minutes,
+  so the exposure is bounded but real; gate it behind a shared secret
+  if abuse appears.
+- **Client:** `src/lib/geminiLive.ts` — `GeminiLiveVoice` session class
+  (injectable socket + token fetcher + audio factory, so it is
+  Node-testable), `PcmAudioPlayer`, frame builders, and the server
+  message parser. `src/lib/pcm.ts` holds the pure DSP: float32 ↔ PCM16,
+  mono mix, linear-interp resample to 16 kHz, base64 framing, WAV
+  encoding.
+- **Capture (no Web Audio):** `getUserMedia` → `MediaStreamTrackProcessor`
+  → `AudioData` frames → mix to mono → resample to 16 kHz in plain JS
+  → PCM16 base64 → `realtimeInput` frames in ~100 ms chunks. Mute
+  drops frames without tearing the session down.
+  MediaRecorder was evaluated as a fallback and rejected, honestly: it
+  produces Opus/WebM, which Gemini's realtime PCM input does not accept,
+  and decoding it without Web Audio would need a wasm decoder. If
+  `MediaStreamTrackProcessor` is unavailable the mic shows "this browser
+  can't listen" and text chat keeps working.
+- **Playback (no Web Audio):** model PCM (24 kHz) is accumulated and
+  cut into ~340 ms WAV blobs played through a plain `HTMLAudioElement`,
+  one after another. Honest trade-off: a first-blob delay of ~340 ms and
+  possible tens-of-ms gaps between blobs, versus a Web Audio graph's
+  sample-accurate scheduling. The queue always drains and interruption
+  clears it instantly. `unlock()` plays a silent WAV blob inside the
+  mic-tap gesture to satisfy iOS playback policy.
+- **Gemini is the voice, not the brain.** The system prompt (in
+  `geminiLive.ts`, adapted from gia-relay's SPEAK: rule) instructs it to
+  transcribe visitor speech faithfully and to read `SPEAK:` turns aloud
+  verbatim — never to answer, greet, or invent provider facts. The
+  session's input transcripts feed the same `handleUserText` pipeline as
+  typed messages, so voice and text stay one conversation, and every
+  provider fact still comes from `src/lib/assistant.ts` over
+  `providers.json`. Residual risk, stated plainly: if Gemini ad-libs
+  despite the prompt, the visitor hears it — the prompt is the
+  mitigation, as in gia-relay.
+- **Session behaviour:** mic tap starts a session (token → WS →
+  setupComplete → capture); tap again pauses the mic (session stays
+  open); tap while speaking stops the reply. Barge-in works via the
+  API's `START_OF_ACTIVITY_INTERRUPTS` + `serverContent.interrupted`,
+  which clears local playback and the speech queue. Reconnects with the
+  resumption handle on goAway / unexpected close (max 5 attempts, then
+  a plain-language message, never a silent stall), and proactively
+  refreshes at 9 minutes (docs: reconnect every 10). Each spoken reply
+  is one SPEAK: turn; the engine advances only when Gemini reports the
+  turn complete — or after a 25 s watchdog, so audio can never stall
+  the guide. With no session, replies are text-only and the speech
+  queue drains immediately. The greeting is text-only until the first
+  mic tap (no session exists before it). Language switch applies to the
+  next connect's system prompt; SPEAK: turns are already in the new
+  language and transcription auto-detects.
+- **Graceful states:** no mic permission → typed chat still works, with
+  a retry on the next mic tap; token endpoint 503/404 (no server key) →
+  mic shows "voice needs setup" and text works; session errors → a
+  plain-language note in the chat, never a silent stall.
+- **What changed in the app:** `src/lib/useAssistantEngine.ts` now
+  drives `GeminiLiveVoice` instead of `speech.ts` (speech queue,
+  `speakSequence`, mic tap, unmount teardown, start-over); `MicState`
+  moved to `geminiLive.ts` with new `connecting` / `needs-setup`
+  states; `src/lib/i18n.ts` gained `connecting`, `voiceNeedsSetup`,
+  `voiceError` (EN/ES); `VoiceGuide.tsx` / `AssistantDock.tsx` map the
+  connecting label; `index.css` gained `.mic-connecting`;
+  `VOICE_LOGIC_VERSION` is now `2026-12-04-gemini-live`. No changes to
+  the dataset, palette, guided flow, intents, or text-chat behaviour.
+
+### What still needs doing (not verifiable from this VM)
+
+1. **Set the server key:** `wrangler pages secret put GEMINI_API_KEY
+   --project-name cared-for` (value via stdin, transiently — the same
+   Gemini API key this workspace already uses for gia-relay works).
+   Until then `/api/live-token` answers 503 `voice_not_configured`
+   and the mic shows "voice needs setup" while text chat works.
+2. **Deploy + verify the Function live:** after deploy, `curl
+   https://cared-for.pages.dev/api/live-token` must return 503 before
+   the secret and a token JSON after it.
+3. **Live-browser proof:** a real browser (ideally the user's iPhone)
+   must confirm mic tap → live session → spoken question transcribed →
+   guide reply spoken aloud, plus barge-in and the 9-minute refresh.
+   No browser ran here.
+
+### Verification (2026-12-04)
+
+- `npm run build` clean (dist JS ~505 kB, only the pre-existing
+  chunk-size warning). Served bundle contains `2026-12-04-gemini-live`
+  and `MediaStreamTrackProcessor`, and zero `AudioContext` /
+  `AudioWorklet` / `ScriptProcessor` / `AnalyserNode` /
+  `speechSynthesis` / `SpeechRecognition`.
+- `npm run test:voice`: **197 passed, 0 failed** (140 existing + 57
+  new: 14 show-them/endSentence, 43 Gemini Live — PCM helpers, frame
+  builders, server-message parsing, session state machine with a fake
+  socket incl. goAway resumption and needs-setup, WAV player with a
+  fake audio element, token endpoint incl. 503 without a key). No fake
+  tests for browser-only audio (MSTP capture, real `<audio>` playback,
+  audible speech).
+- `npm run preview` on port 4176: voice home 200, `/providers.json`
+  200.
+- `wrangler pages dev` locally: `GET /api/live-token` returns
+  `{"error":"voice_not_configured"}` with HTTP 503, proving the
+  Function executes and the no-key path works.

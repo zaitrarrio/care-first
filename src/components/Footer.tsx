@@ -11,7 +11,8 @@ export default function Footer() {
           does not provide in-network status or member services.
         </p>
         <p>
-          This directory covers Maryland, Washington, D.C., and parts of Virginia. Listings are
+          This directory covers Howard County, Maryland and nearby areas — 18 ZIP
+          codes around Columbia, Ellicott City, and Fulton. Listings are
           validated against the source files but can change; please confirm a provider’s
           participation and availability directly with their office before seeking care.
           Network participation can vary by location and group affiliation, and coverage

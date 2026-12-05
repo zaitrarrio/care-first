@@ -14,7 +14,7 @@ import {
   ENRICHMENTS, applyFilters, distanceToProvider,
 } from './data';
 import type { Location, Matcher, Provider, ScoredProvider, SearchFilters } from './data';
-import { displayName, titleCase } from './format';
+import { displayName, endSentence, titleCase } from './format';
 import type { AboutTopic, Lang, LookupKind, SearchRequest } from './voice';
 
 export interface Answer {
@@ -240,7 +240,7 @@ export function answerLookup(
   if (kind === 'phone') {
     if (!nearest.phone) {
       return {
-        speak: t(lang, `I don't have a phone number listed for ${name}.`, `No tengo un número de teléfono para ${name}.`),
+        speak: t(lang, `I don't have a phone number listed for ${endSentence(name)}`, `No tengo un número de teléfono para ${endSentence(name)}`),
         text: t(lang,
           `I don't have a phone number listed for ${name} in this directory. Their address is ${formatAddressLine(nearest)}${dist}.`,
           `No tengo un número de teléfono para ${name} en este directorio. Su dirección es ${formatAddressLine(nearest)}${dist}.`),

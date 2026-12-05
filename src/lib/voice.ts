@@ -2,7 +2,7 @@
 // smoke-tested in Node without a browser. The React UI (VoiceGuide) calls
 // parseInput() on every utterance / typed message, then guideReply() to decide
 // the next step, what to say out loud, and what search to run. Nothing here
-// touches the DOM, SpeechRecognition, or speechSynthesis; see speech.ts.
+// touches the DOM or the voice session; see geminiLive.ts.
 
 export type Lang = 'en' | 'es';
 
@@ -41,8 +41,10 @@ export type AboutTopic = 'coverage' | 'networks' | 'filters' | 'reviews' | 'gues
 
 export interface Intent {
   kind: IntentKind;
-  /** Command name, when kind is 'command'. */
-  command?: 'next' | 'call' | 'directions' | 'nearer' | 'farther' | 'startOver' | 'help' | 'repeat' | 'yes' | 'no' | 'stop';
+  /** Command name, when kind is 'command'. 'showResults' lists the closest
+   * providers for the pending/active search — the typed form of the "Show
+   * them" button after a count answer. */
+  command?: 'next' | 'call' | 'directions' | 'nearer' | 'farther' | 'startOver' | 'help' | 'repeat' | 'yes' | 'no' | 'stop' | 'showResults';
   search?: SearchRequest;
   /** ZIP code found in the utterance, when kind is 'location'. */
   zip?: string;
@@ -120,6 +122,10 @@ const COMMANDS: { re: RegExp; command: NonNullable<Intent['command']> }[] = [
   { re: /\b(nearer|closer|nearby|nearest|close to me|más cerca|mas cerca|cerca de mí)\b/, command: 'nearer' },
   { re: /\b(farther|further|wider|wider search|search wider|más lejos|mas lejos|más amplio)\b/, command: 'farther' },
   { re: /\b(next|more|show more|next three|next ones|siguiente|más|mas|muestra más)\b/, command: 'next' },
+  // "Show them" after a count answer — anchored to the whole utterance so
+  // "show me dentists" still parses as a dental search, not this command.
+  // ("Show me the map" never reaches here: navigation is checked first.)
+  { re: /^(show them|show me them|show me|list them|see them|show them to me|muéstralos|muestralos|muéstrame|muestrame|enséñalos|ensenalos|verlos)( please| por favor)?$/, command: 'showResults' },
   { re: /^(yes|yeah|yep|sure|ok|okay|sounds good|that works|sí|si|claro|vale|de acuerdo)\b/, command: 'yes' },
   { re: /^(no|nope|not really|not that|no gracias|no, gracias)\b/, command: 'no' },
   { re: /\b(stop|stop talking|be quiet|silencio|para|basta)\b/, command: 'stop' },
@@ -179,7 +185,7 @@ const LANGUAGES: { re: RegExp; language: string }[] = [
 
 /** Voice-flow logic version — rendered as a data attribute on the guide so
  * a deployed bundle can be checked for this fix set. */
-export const VOICE_LOGIC_VERSION = '2026-12-04-assistant';
+export const VOICE_LOGIC_VERSION = '2026-12-04-gemini-live';
 
 /** Merge a guide turn's search into the pending/active search. A turn with
  * no search of its own (e.g. a bare "yes" at confirmLocation) still yields

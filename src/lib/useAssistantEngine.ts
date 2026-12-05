@@ -9,12 +9,12 @@
 // the location first; then the new assistant intents (language switch,
 // navigation, counts, lookups, site questions); then the existing guided
 // flow (guideReply + presentResults). Speech never gates the UI: results
-// are set before they are spoken, and speech.ts has a watchdog so a
-// silent synthesis engine can never stall the guide.
+// are set before they are spoken, and the Gemini Live layer has a
+// watchdog so a silent voice engine can never stall the guide.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Provider, ScoredProvider } from './data';
 import { ZIP_CENTROIDS } from './data';
-import { displayName, directionsUrl, telHref, titleCase } from './format';
+import { displayName, directionsUrl, endSentence, telHref, titleCase } from './format';
 import {
   guideReply, greetingFor, parseInput,
   resolveNextSearch, resolveResultsSearch, speakFollowup,
@@ -24,10 +24,9 @@ import type { Intent, Lang, SearchRequest, SpokenResult, VoiceStep } from './voi
 import { getStrings } from './i18n';
 import type { UiStrings } from './i18n';
 import {
-  speak, speechRecognitionSupported, speechSynthesisSupported,
-  startListening, stopSpeaking,
-} from './speech';
-import type { MicState, RecognitionHandle } from './speech';
+  GeminiLiveVoice, liveVoiceSupported,
+} from './geminiLive';
+import type { MicState } from './geminiLive';
 import {
   getSession, pushSessionMessage, resetSession, subscribeSession, updateSession,
 } from './chatSession';
@@ -57,7 +56,6 @@ export interface AssistantEngine {
   interim: string;
   micNote: string | null;
   micSupported: boolean;
-  synthSupported: boolean;
   soundOn: boolean;
   input: string;
   speakingCard: number;
@@ -95,12 +93,20 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   const [speakingCard, setSpeakingCard] = useState(-1);
   const [zipDraft, setZipDraft] = useState('');
   const [zipOpen, setZipOpen] = useState(false);
-  const [micNoteKind, setMicNoteKind] = useState<'noMic' | 'denied' | null>(null);
-  const micNote = micNoteKind === 'noMic' ? s.noMicSupport : micNoteKind === 'denied' ? s.micDenied : null;
+  const [micNoteKind, setMicNoteKind] = useState<'noMic' | 'denied' | 'needsSetup' | 'voiceError' | null>(null);
+  const micNote = micNoteKind === 'noMic' ? s.noMicSupport
+    : micNoteKind === 'denied' ? s.micDenied
+    : micNoteKind === 'needsSetup' ? s.voiceNeedsSetup
+    : micNoteKind === 'voiceError' ? s.voiceError : null;
 
   const soundRef = useRef(true);
   const langRef = useRef(lang);
-  const recRef = useRef<RecognitionHandle | null>(null);
+  // The one Gemini Live session for this mount. Created lazily on the
+  // first mic tap so no token is minted and no socket opens before the
+  // visitor asks to talk. Its events delegate through refs so they always
+  // reach the latest handlers, not the render that created the session.
+  const liveRef = useRef<GeminiLiveVoice | null>(null);
+  const handleUserTextRef = useRef<(raw: string) => void>(() => undefined);
   const queueRef = useRef<{ text: string; cardIndex?: number }[]>([]);
   const queueDoneRef = useRef<(() => void) | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -120,37 +126,101 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   onLangChangeRef.current = onLangChange;
 
   const locationLabel = `${titleCase(state.location.city)}, MD ${state.location.zip}`;
-  const micSupported = speechRecognitionSupported();
-  const synthSupported = speechSynthesisSupported();
+  const micSupported = liveVoiceSupported();
+
+  function getLive(): GeminiLiveVoice {
+    if (!liveRef.current) {
+      liveRef.current = new GeminiLiveVoice({
+        lang: langRef.current,
+        events: {
+          onStatus: (status) => {
+            switch (status) {
+              case 'ready':
+                setMicNoteKind(null);
+                setMic(liveRef.current?.isMuted ? 'idle' : 'listening');
+                break;
+              case 'connecting':
+              case 'reconnecting':
+                setMic('connecting');
+                break;
+              case 'needs-setup':
+                setMic('needs-setup');
+                setMicNoteKind('needsSetup');
+                break;
+              case 'denied':
+                setMic('denied');
+                setMicNoteKind('denied');
+                break;
+              case 'unsupported':
+                setMic('unsupported');
+                setMicNoteKind('noMic');
+                break;
+              case 'unavailable':
+                setMic('idle');
+                setMicNoteKind('voiceError');
+                break;
+              case 'idle':
+                setMic('idle');
+                break;
+            }
+          },
+          onInputTranscript: (t) => setInterim(t),
+          onTurnComplete: (input) => {
+            setInterim('');
+            if (!input.trim()) return;
+            setMic('thinking');
+            handleUserTextRef.current(input);
+          },
+          onInterrupted: () => {
+            // Visitor barged in over a reply: stop reading, listen.
+            queueRef.current = [];
+            queueDoneRef.current = null;
+            setSpeakingCard(-1);
+            setMic('listening');
+          },
+          onError: () => { /* status drives the note; nothing extra here */ },
+        },
+      });
+    }
+    return liveRef.current;
+  }
 
   // --- Spoken output: a small queue so results are read one at a time,
-  // highlighting the card currently being read. ---
+  // highlighting the card currently being read. Each item is one SPEAK:
+  // turn on the live session; the turn completes when Gemini finishes
+  // speaking it (or after the session's watchdog, so audio can never
+  // stall the guide). With no live session the reply is text-only and
+  // the queue drains immediately — speech never gates the UI. ---
   function playNextInQueue() {
     const item = queueRef.current.shift();
     if (!item) {
-      setMic('idle');
       setSpeakingCard(-1);
       const done = queueDoneRef.current;
       queueDoneRef.current = null;
+      // Back to listening while the live session is open; idle otherwise.
+      setMic(liveRef.current?.connected && !liveRef.current.isMuted ? 'listening' : 'idle');
       done?.();
       return;
     }
     setSpeakingCard(item.cardIndex ?? -1);
     updateSession({ lastSpoken: item.text });
-    const h = speak({
-      text: item.text,
-      lang: langRef.current,
-      onStart: () => setMic('speaking'),
-      onEnd: () => playNextInQueue(),
-      onError: () => playNextInQueue(),
-    });
-    if (!h) playNextInQueue();
+    liveRef.current?.speak(item.text, () => playNextInQueue());
   }
 
   function speakSequence(items: { text: string; cardIndex?: number }[], onDone?: () => void) {
-    stopSpeaking();
+    // Stop whatever is being spoken, then replace the queue. (The queue
+    // is cleared BEFORE interrupting: the interrupted turn's onDone fires
+    // playNextInQueue, which must find an empty queue, not the old one.)
     queueRef.current = [];
-    if (!soundRef.current || !synthSupported || items.length === 0) {
+    queueDoneRef.current = null;
+    liveRef.current?.interruptSpeech();
+    if (!soundRef.current || items.length === 0) {
+      setMic(liveRef.current?.connected && !liveRef.current.isMuted ? 'listening' : 'idle');
+      setSpeakingCard(-1);
+      onDone?.();
+      return;
+    }
+    if (!liveRef.current?.connected) {
       setMic('idle');
       setSpeakingCard(-1);
       onDone?.();
@@ -165,15 +235,15 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   function stopAllSpeech() {
     queueRef.current = [];
     queueDoneRef.current = null;
-    stopSpeaking();
-    setMic('idle');
+    liveRef.current?.interruptSpeech();
+    setMic(liveRef.current?.connected && !liveRef.current.isMuted ? 'listening' : 'idle');
     setSpeakingCard(-1);
   }
 
-  // Stop any in-flight speech when this mount goes away (e.g. the user
+  // End the live session when this mount goes away (e.g. the user
   // navigated to another view). The conversation itself is in the session
-  // store and survives; only the audio stops.
-  useEffect(() => () => { stopSpeaking(); }, []);
+  // store and survives; only the voice session ends.
+  useEffect(() => () => { liveRef.current?.disconnect(); }, []);
 
   function setStepBoth(v: VoiceStep) {
     updateSession({ step: v });
@@ -256,7 +326,14 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   }
 
   function openProfile(npi: string) {
-    navigateRef.current({ view: 'profile', npi });
+    // Carry the chat's current search in the app state, so the profile's
+    // "Back to search results" returns to the list the chat was showing
+    // (e.g. the 2 dentists) instead of the unfiltered directory. With no
+    // chat search active the mapping is empty, so behaviour is unchanged.
+    // (Browser-back via the URL still loses it: profile URLs don't serialise
+    // the search — only the in-app back link carries it.)
+    const dir = searchRequestToDirectory(getSession().active, 'list');
+    navigateRef.current({ ...dir, view: 'profile', npi });
   }
 
   // --- Lookup target resolution ---
@@ -474,6 +551,23 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       return;
     }
 
+    // "Show them" after a count (or any time a search is ready): list the
+    // closest providers for the pending/active search — the same action the
+    // "Show them" suggestion button runs. Typed and tapped must agree.
+    // Before this fix the typed phrase fell through to providerName
+    // ("show them" as a name query), so "yes" then searched for it
+    // literally and returned 0 providers.
+    if (intent.kind === 'command' && intent.command === 'showResults') {
+      const ready = resolveNextSearch(getSession().pending, getSession().active, false);
+      if (ready) {
+        updateSession({ active: ready, pending: null });
+        presentResults(ready, effectiveGeo);
+        return;
+      }
+      // No search ready: fall through to guideReply, which asks what kind
+      // of care is needed.
+    }
+
     // Refinements while looking at results: narrow in place, don't restart.
     if ((getSession().step === 'results' || getSession().step === 'followup') && intent.refinementOnly) {
       const merged = { ...getSession().active, ...intent.search };
@@ -564,6 +658,11 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     if (turn.speak) speakSequence([{ text: turn.speak }]);
   }
 
+  // The live session's turn-complete handler calls through this ref, so it
+  // always reaches the latest handleUserText, not the render that created
+  // the session.
+  handleUserTextRef.current = handleUserText;
+
   function handleNavigate(intent: Intent) {
     const target = intent.navigateTarget;
     const langNow = langRef.current;
@@ -597,8 +696,8 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
         const r = sess.results[intent.ordinal];
         updateSession({ lastMentionedIndex: intent.ordinal });
         pushSessionMessage('guide', langNow === 'es'
-          ? `Abriendo el perfil de ${displayName(r.provider.name, r.provider.type)}.`
-          : `Opening the profile for ${displayName(r.provider.name, r.provider.type)}.`);
+          ? `Abriendo el perfil de ${endSentence(displayName(r.provider.name, r.provider.type))}`
+          : `Opening the profile for ${endSentence(displayName(r.provider.name, r.provider.type))}`);
         openProfile(r.provider.npi);
         return;
       }
@@ -606,8 +705,8 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
         const matches = findProvidersByName(providersRef.current, intent.nameQuery);
         if (matches.length === 1) {
           pushSessionMessage('guide', langNow === 'es'
-            ? `Abriendo el perfil de ${displayName(matches[0].provider.name, matches[0].provider.type)}.`
-            : `Opening the profile for ${displayName(matches[0].provider.name, matches[0].provider.type)}.`);
+            ? `Abriendo el perfil de ${endSentence(displayName(matches[0].provider.name, matches[0].provider.type))}`
+            : `Opening the profile for ${endSentence(displayName(matches[0].provider.name, matches[0].provider.type))}`);
           openProfile(matches[0].provider.npi);
           return;
         }
@@ -619,8 +718,8 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
         const idx = sess.lastMentionedIndex >= 0 ? sess.lastMentionedIndex : 0;
         const r = sess.results[idx];
         pushSessionMessage('guide', langNow === 'es'
-          ? `Abriendo el perfil de ${displayName(r.provider.name, r.provider.type)}.`
-          : `Opening the profile for ${displayName(r.provider.name, r.provider.type)}.`);
+          ? `Abriendo el perfil de ${endSentence(displayName(r.provider.name, r.provider.type))}`
+          : `Opening the profile for ${endSentence(displayName(r.provider.name, r.provider.type))}`);
         openProfile(r.provider.npi);
         return;
       }
@@ -721,50 +820,47 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   }
 
   function onMicTap() {
-    if (mic === 'listening') {
-      recRef.current?.stop();
-      recRef.current = null;
-      setMic('idle');
-      return;
-    }
+    const live = getLive();
     if (mic === 'speaking') {
       stopAllSpeech();
       return;
     }
-    if (!micSupported) {
+    if (mic === 'listening') {
+      // Pause the mic, keep the session: tap again to resume talking.
+      live.setMuted(true);
+      setMic('idle');
+      return;
+    }
+    if (mic === 'connecting') return; // a connect is already in flight
+    if (mic === 'idle' && live.connected) {
+      // Session is open but paused: resume listening.
+      live.setMuted(false);
+      setMic('listening');
+      return;
+    }
+    if (mic === 'denied' && live.connected) {
+      // The visitor may have enabled the mic since the denial: retry
+      // capture on the live session.
+      live.retryCapture();
+      setMic('connecting');
+      return;
+    }
+    if (!liveVoiceSupported()) {
       setMicNoteKind('noMic');
       inputRef.current?.focus();
       return;
     }
     setMicNoteKind(null);
     setInterim('');
-    setMic('listening');
-    const h = startListening({
-      lang,
-      onInterim: (t) => setInterim(t),
-      onFinal: (t) => {
-        setInterim('');
-        setMic('thinking');
-        handleUserText(t);
-      },
-      onError: (kind) => {
-        setMic('idle');
-        if (kind === 'denied') setMicNoteKind('denied');
-      },
-      onEnd: () => {
-        setMic((m) => (m === 'listening' ? 'idle' : m));
-      },
-    });
-    if (!h) {
-      setMic('idle');
-      setMicNoteKind('noMic');
-      return;
-    }
-    recRef.current = h;
+    live.unlockAudio(); // iOS gesture: unlock <audio> playback here
+    live.setMuted(false);
+    setMic('connecting');
+    void live.connect();
   }
 
   function startOver() {
     stopAllSpeech();
+    liveRef.current?.disconnect();
     resetSession();
     updateSession({ greeted: true });
     const g = greetingFor(new Date().getHours(), langRef.current);
@@ -793,15 +889,15 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
 
   // Greeting on first mount of the first assistant instance. Later mounts
   // (navigating between the guide page and the dock) find the conversation
-  // already started and do not greet again.
+  // already started and do not greet again. The greeting is text-only
+  // until the visitor taps the mic: spoken replies come from the live
+  // session, and no session exists before the first tap.
   useEffect(() => {
     if (getSession().greeted) return;
     updateSession({ greeted: true });
     const g = greetingFor(new Date().getHours(), langRef.current);
     pushSessionMessage('guide', g.text);
     updateSession({ step: 'askCare' });
-    // May be blocked by autoplay policy until the first tap; the greeting
-    // text is always shown, and the mic invites the first interaction.
     speakSequence([{ text: g.speak }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -809,9 +905,11 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   // When the language changes after mount, greet again in the new language
   // (the mount greeting and any earlier bubbles stay as they were). The
   // step is left alone — only the greeting is re-issued, in the new language.
+  // The live session picks the language up on its next connect.
   const langSeenRef = useRef(false);
   useEffect(() => {
     if (!langSeenRef.current) { langSeenRef.current = true; return; }
+    liveRef.current?.setLang(langRef.current);
     const g = greetingFor(new Date().getHours(), langRef.current);
     pushSessionMessage('guide', g.text);
     speakSequence([{ text: g.speak }]);
@@ -825,7 +923,6 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     interim,
     micNote,
     micSupported,
-    synthSupported,
     soundOn,
     input,
     speakingCard,

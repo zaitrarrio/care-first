@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = mkdtempSync(join(tmpdir(), 'voice-smoke-'));
 const outDir2 = mkdtempSync(join(tmpdir(), 'assistant-smoke-'));
+const outDir3 = mkdtempSync(join(tmpdir(), 'live-smoke-'));
+const outDir4 = mkdtempSync(join(tmpdir(), 'token-smoke-'));
 const require = createRequire(import.meta.url);
 
 let passed = 0;
@@ -116,6 +118,19 @@ try {
   const call2 = parseInput('call the second one', 'en');
   eq('call the second one -> command call', call2.command, 'call');
   eq('call the second one -> ordinal 1', call2.ordinal, 1);
+  // Regression (live iPhone check, 2026-12-04): typed "show them" after a
+  // count answer must list the providers — it used to fall through to
+  // providerName ("show them" as a name query) and "yes" then searched for
+  // it literally: 0 providers. The "Show them" button already worked.
+  eq('show them -> command showResults', parseInput('show them', 'en').command, 'showResults');
+  eq('show them -> command kind', parseInput('show them', 'en').kind, 'command');
+  eq('show me -> command showResults', parseInput('show me', 'en').command, 'showResults');
+  eq('list them -> command showResults', parseInput('list them', 'en').command, 'showResults');
+  eq('show me them -> command showResults', parseInput('show me them', 'en').command, 'showResults');
+  eq('muéstralos (ES) -> command showResults', parseInput('muéstralos', 'es').command, 'showResults');
+  eq('show me the map still navigates, not showResults', parseInput('show me the map', 'en').navigateTarget, 'map');
+  eq('show me dentists stays a dental search', parseInput('show me dentists', 'en').search?.categoryId, 'dental');
+  eq('show more still -> next', parseInput('show more', 'en').command, 'next');
 
   console.log('Flow:');
   const baseCtx = { step: 'askCare', locationLabel: 'Columbia, MD 21044', radius: 10, resultsTotal: 0, shownCount: 0, searchLabel: '', lastSpoken: '' };
@@ -233,11 +248,220 @@ try {
   eq('real dental count 10mi = 2', countProviders(real, { categoryId: 'dental', categoryLabel: 'Dental', radius: 10 }, geo21044).total, 2);
   eq('real name lookup Tin M Oo -> 1184612889', findProvidersByName(real, 'Tin M Oo')[0]?.provider.npi, '1184612889');
   eq('real name lookup Aasma Sheikh -> 1952417677', findProvidersByName(real, 'Aasma Sheikh')[0]?.provider.npi, '1952417677');
+  // Regression: the full count -> "show them" sequence, end to end at the
+  // pure-logic level. The count's search is what "show them" must run.
+  const countSearch = { categoryId: 'dental', categoryLabel: 'Dental', radius: 10 };
+  eq('count -> show them yields the counted search', resolveNextSearch(null, countSearch, false)?.categoryId, 'dental');
+  eq('count -> show them runs 2 real dentists', assistant.runAssistantSearch(real, countSearch, geo21044).results.length, 2);
+  eq('show them parses as the command that runs it', parseInput('show them', 'en').command, 'showResults');
+
+  // Sentence endings: provider names ending in a period ("…Inc.") must not
+  // gain a second one ("Opening the profile for Maryland Sleep Doc Inc..").
+  const format = require(join(outDir2, 'lib', 'format.js'));
+  eq('endSentence keeps an existing period', format.endSentence('Maryland Sleep Doc Inc.'), 'Maryland Sleep Doc Inc.');
+  eq('endSentence adds a missing period', format.endSentence('Tin M Oo'), 'Tin M Oo.');
   check('real reviews answer names the rated provider', /Viswanathan/i.test(answerAbout('reviews', 'en', real).text));
+
+  // --- Gemini Live voice layer (src/lib/pcm.ts + src/lib/geminiLive.ts) ---
+  // Compiled as CommonJS like assistant.ts (geminiLive imports ./pcm with
+  // an extensionless specifier, which Node ESM cannot resolve).
+  console.log('Gemini Live voice layer:');
+  writeFileSync(join(outDir3, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { module: 'commonjs', target: 'es2022', skipLibCheck: true, strict: true, outDir: outDir3, rootDir: join(root, 'src/lib') },
+    files: [join(root, 'src/lib/geminiLive.ts'), join(root, 'src/lib/pcm.ts')],
+  }));
+  execSync(`npx tsc -p ${join(outDir3, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
+  const live = require(join(outDir3, 'geminiLive.js'));
+  const pcm = require(join(outDir3, 'pcm.js'));
+
+  // PCM helpers.
+  eq('float 0.5 -> 16383', pcm.floatTo16BitPCM(new Float32Array([0.5]))[0], 16383);
+  eq('float -0.5 -> -16384', pcm.floatTo16BitPCM(new Float32Array([-0.5]))[0], -16384);
+  eq('float 1 -> 32767', pcm.floatTo16BitPCM(new Float32Array([1]))[0], 32767);
+  eq('float -1 -> -32768', pcm.floatTo16BitPCM(new Float32Array([-1]))[0], -32768);
+  eq('resample 16k passthrough keeps length', pcm.resampleTo16k(new Float32Array(160), 16000).length, 160);
+  eq('resample 48k -> 16k divides by 3', pcm.resampleTo16k(new Float32Array(480), 48000).length, 160);
+  eq('resample 44.1k -> 16k approx', pcm.resampleTo16k(new Float32Array(441), 44100).length, 160);
+  eq('mixToMono averages channels', pcm.mixToMono([new Float32Array([1, 1]), new Float32Array([0, 0.5])])[1], 0.75);
+  eq('pcm base64 round-trips', pcm.base64ToPcm16(pcm.pcm16ToBase64(new Int16Array([1, -2, 32767]))).join(','), '1,-2,32767');
+  const wav = pcm.encodeWavPcm16(new Int16Array([0, 1000, -1000]), 24000);
+  const wavHead = pcm.readWavHeader(wav);
+  eq('wav header is RIFF/WAVE', String.fromCharCode(...wav.subarray(0, 4)) + String.fromCharCode(...wav.subarray(8, 12)), 'RIFFWAVE');
+  eq('wav header sample rate 24000', wavHead.sampleRate, 24000);
+  eq('wav header data bytes = samples * 2', wavHead.dataBytes, 6);
+  eq('wav total length = 44 + data', wav.length, 50);
+
+  // Frame builders + system prompt.
+  const setup = live.buildGeminiSetup({ lang: 'en' });
+  eq('setup model is gemini-4-live', setup.setup.model, 'models/gemini-4-live');
+  eq('setup response modality is AUDIO', setup.setup.generationConfig.responseModalities[0], 'AUDIO');
+  eq('setup voice is Aoede', setup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Aoede');
+  check('setup system prompt is transcribe + SPEAK only', /SPEAK:/.test(setup.setup.systemInstruction.parts[0].text) && /Do NOT answer/.test(setup.setup.systemInstruction.parts[0].text));
+  check('setup ES prompt names Spanish', /Spanish/.test(live.careGuideSystemPrompt('es')));
+  eq('speak turn prefixes SPEAK:', live.buildSpeakTurn('Hello there').clientContent.turns[0].parts[0].text, 'SPEAK: Hello there');
+  check('speak turn completes immediately', live.buildSpeakTurn('Hi').clientContent.turnComplete === true);
+  eq('realtime frame mime is 16k PCM', live.buildRealtimeAudioFrame('AAAA').realtimeInput.audio.mimeType, 'audio/pcm;rate=16000');
+
+  // Server-message parsing.
+  const parsed1 = live.parseGeminiServerMessage({ setupComplete: {} });
+  check('parse setupComplete', parsed1.setupComplete === true);
+  const parsed2 = live.parseGeminiServerMessage({
+    serverContent: {
+      modelTurn: { parts: [{ inlineData: { data: 'AAAA' } }, { inlineData: { data: 'BBBB' } }] },
+      inputTranscription: { text: 'hola' },
+      outputTranscription: { text: 'Hello' },
+      interrupted: true,
+      turnComplete: true,
+    },
+    goAway: { timeLeft: '12.5' },
+    sessionResumptionUpdate: { newHandle: 'handle-1' },
+  });
+  eq('parse two audio parts', parsed2.audio.length, 2);
+  eq('parse input transcript', parsed2.inputTranscript, 'hola');
+  eq('parse output transcript', parsed2.outputTranscript, 'Hello');
+  check('parse interrupted + turnComplete', parsed2.interrupted && parsed2.turnComplete);
+  eq('parse goAway seconds -> ms', parsed2.goAwayMs, 12500);
+  eq('parse resumption handle', parsed2.resumptionHandle, 'handle-1');
+  eq('parse error message', live.parseGeminiServerMessage({ error: { message: 'boom' } }).error, 'boom');
+  check('parse garbage is safe', live.parseGeminiServerMessage(null).setupComplete === false);
+
+  // Session state machine with a fake socket (no browser, no network).
+  class FakeSocket {
+    constructor() { this.readyState = 0; this.sent = []; this.listeners = {}; }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    send(data) { this.sent.push(data); }
+    close() { this.readyState = 3; (this.listeners.close ?? []).forEach((f) => f({})); }
+    open() { this.readyState = 1; (this.listeners.open ?? []).forEach((f) => f({})); }
+    deliver(obj) { (this.listeners.message ?? []).forEach((f) => f({ data: JSON.stringify(obj) })); }
+    fail() { (this.listeners.error ?? []).forEach((f) => f({})); }
+  }
+  const sockets = [];
+  const statuses = [];
+  const inputs = [];
+  const turns = [];
+  const fakeAudioForVoice = () => ({ src: '', onended: null, play() { return Promise.resolve(); }, pause() {} });
+  const liveVoice = new live.GeminiLiveVoice({
+    lang: 'en',
+    enableCapture: false,
+    reconnectDelayMs: 10,
+    fetchTokenFn: async () => ({ token: 'tok-123', expireTime: new Date(Date.now() + 30 * 60 * 1000).toISOString() }),
+    createSocket: (url) => { const s = new FakeSocket(); s.url = url; sockets.push(s); return s; },
+    createAudio: fakeAudioForVoice,
+    events: {
+      onStatus: (st) => statuses.push(st),
+      onInputTranscript: (t) => inputs.push(t),
+      onTurnComplete: (i, o) => turns.push([i, o]),
+    },
+  });
+  await liveVoice.connect();
+  eq('connect uses the constrained endpoint', sockets[0].url.includes('BidiGenerateContentConstrained'), true);
+  eq('connect passes the ephemeral token', sockets[0].url.includes('access_token=tok-123'), true);
+  sockets[0].open();
+  const setupFrame = JSON.parse(sockets[0].sent[0]);
+  eq('first frame is the setup', setupFrame.setup.model, 'models/gemini-4-live');
+  sockets[0].deliver({ setupComplete: {} });
+  check('setupComplete -> ready', statuses.includes('ready') && liveVoice.connected);
+  // A spoken reply: speak() sends a SPEAK turn; the turn completes when
+  // Gemini's audio + turnComplete arrive, and onDone fires exactly once.
+  let doneCount = 0;
+  liveVoice.speak('Hello there', () => { doneCount++; });
+  const speakFrame = JSON.parse(sockets[0].sent[sockets[0].sent.length - 1]);
+  eq('speak sends a SPEAK turn', speakFrame.clientContent.turns[0].parts[0].text, 'SPEAK: Hello there');
+  sockets[0].deliver({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'AAAA' } }] }, outputTranscription: { text: 'Hello there' }, turnComplete: true } });
+  eq('spoken turn completes its onDone once', doneCount, 1);
+  check('turnComplete carries the output transcript', turns[turns.length - 1][1] === 'Hello there');
+  // A visitor turn: input transcript accumulates, turnComplete delivers it.
+  sockets[0].deliver({ serverContent: { inputTranscription: { text: 'I need a dentist' } } });
+  eq('input transcript reported', inputs[inputs.length - 1], 'I need a dentist');
+  sockets[0].deliver({ serverContent: { turnComplete: true } });
+  check('visitor turn completes with its input', turns[turns.length - 1][0] === 'I need a dentist');
+  // goAway with a resumption handle: the server closes the socket, and the
+  // session reconnects on a fresh socket carrying the handle.
+  sockets[0].deliver({ sessionResumptionUpdate: { newHandle: 'handle-9' } });
+  sockets[0].deliver({ goAway: { timeLeft: '0.05' } });
+  sockets[0].close();
+  await new Promise((r) => setTimeout(r, 100));
+  eq('goAway reconnects on a new socket', sockets.length, 2);
+  sockets[1].open();
+  const setup2 = JSON.parse(sockets[1].sent[0]);
+  eq('reconnect resumes with the handle', setup2.setup.sessionResumption.handle, 'handle-9');
+  // speak() with no session completes immediately (text-only, never stalls).
+  liveVoice.disconnect();
+  check('disconnect reports idle', statuses[statuses.length - 1] === 'idle');
+  let idleDone = false;
+  liveVoice.speak('no session', () => { idleDone = true; });
+  check('speak with no session completes at once', idleDone);
+  // Token fetch failure: needs-setup when the server has no key.
+  const statuses2 = [];
+  const liveVoice2 = new live.GeminiLiveVoice({
+    lang: 'en',
+    enableCapture: false,
+    fetchTokenFn: async () => { throw new live.TokenError('needs-setup', 'no key'); },
+    createSocket: (url) => { const s = new FakeSocket(); sockets.push(s); return s; },
+    events: { onStatus: (st) => statuses2.push(st) },
+  });
+  await liveVoice2.connect();
+  eq('missing server key -> needs-setup', statuses2[statuses2.length - 1], 'needs-setup');
+  eq('missing server key opens no socket', sockets.length, 2);
+
+  // Playback player with a fake <audio> element (no Web Audio anywhere).
+  let playCalls = 0;
+  let paused = false;
+  let fakeEl;
+  const mkFakeAudio = () => {
+    fakeEl = { src: '', onended: null, play() { playCalls++; return Promise.resolve(); }, pause() { paused = true; } };
+    return fakeEl;
+  };
+  const speakingStates = [];
+  const player = new live.PcmAudioPlayer((s) => speakingStates.push(s), mkFakeAudio);
+  const pcmChunk = pcm.pcm16ToBase64(new Int16Array(8192).fill(100));
+  player.push(pcmChunk);
+  eq('player cuts a blob at the flush threshold', player.queuedBlobs, 0); // playing: blob left the queue
+  eq('player played the first blob', playCalls, 1);
+  check('player reports speaking while audio flows', speakingStates.includes(true));
+  fakeEl.onended();
+  await new Promise((r) => setTimeout(r, 400));
+  check('player reports quiet after the queue drains', speakingStates[speakingStates.length - 1] === false);
+  player.push(pcmChunk);
+  player.interrupt();
+  eq('interrupt clears the queue', player.queuedBlobs, 0);
+  check('interrupt pauses the element', paused);
+
+  // --- Token endpoint (functions/api/live-token.ts) ---
+  // Compiled standalone (no imports) and invoked with a stubbed fetch.
+  console.log('Token endpoint:');
+  writeFileSync(join(outDir4, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { module: 'commonjs', target: 'es2022', skipLibCheck: true, strict: true, outDir: outDir4, rootDir: join(root, 'functions') },
+    files: [join(root, 'functions/api/live-token.ts')],
+  }));
+  execSync(`npx tsc -p ${join(outDir4, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
+  const tokenFn = require(join(outDir4, 'api/live-token.js'));
+  const seenFetches = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seenFetches.push({ url, init });
+    return { ok: true, json: async () => ({ name: 'auth_tokens/abc', expireTime: '2026-12-04T01:00:00Z', newSessionExpireTime: '2026-12-04T00:31:00Z' }) };
+  };
+  try {
+    const okRes = await tokenFn.onRequest({ request: new Request('http://localhost/api/live-token'), env: { GEMINI_API_KEY: 'test-key' } });
+    const okBody = await okRes.json();
+    eq('token endpoint returns the token name', okBody.token, 'auth_tokens/abc');
+    eq('token mint hits the Google endpoint', seenFetches[0].url, 'https://generativelanguage.googleapis.com/v1beta/auth_tokens');
+    eq('token mint sends the key as x-goog-api-key', seenFetches[0].init.headers['x-goog-api-key'], 'test-key');
+    const mintBody = JSON.parse(seenFetches[0].init.body);
+    eq('token mint is single-use', mintBody.uses, 1);
+    const noKeyRes = await tokenFn.onRequest({ request: new Request('http://localhost/api/live-token'), env: {} });
+    eq('missing server key -> 503', noKeyRes.status, 503);
+    eq('missing server key -> voice_not_configured', (await noKeyRes.json()).error, 'voice_not_configured');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 } finally {
   rmSync(outDir, { recursive: true, force: true });
   rmSync(outDir2, { recursive: true, force: true });
+  rmSync(outDir3, { recursive: true, force: true });
+  rmSync(outDir4, { recursive: true, force: true });
 }

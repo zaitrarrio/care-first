@@ -27,7 +27,7 @@ export default function AssistantDock({ providers, state, navigate, lang, onLang
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [session.messages, engine.interim, open]);
 
-  const micLabel = engine.mic === 'listening' ? s.listening : engine.mic === 'thinking' ? s.thinking : engine.mic === 'speaking' ? s.speaking : s.tapToTalk;
+  const micLabel = engine.mic === 'listening' ? s.listening : engine.mic === 'thinking' ? s.thinking : engine.mic === 'speaking' ? s.speaking : engine.mic === 'connecting' ? s.connecting : s.tapToTalk;
   const shownResults = session.results?.slice(0, session.shown) ?? [];
 
   return (

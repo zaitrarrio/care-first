@@ -7,6 +7,9 @@ export interface UiStrings {
   listening: string;
   thinking: string;
   speaking: string;
+  connecting: string;
+  voiceNeedsSetup: string;
+  voiceError: string;
   tapMicHint: string;
   typePlaceholder: string;
   send: string;
@@ -49,6 +52,9 @@ export const STRINGS: Record<Lang, UiStrings> = {
     listening: 'Listening…',
     thinking: 'Thinking…',
     speaking: 'Care Guide is speaking…',
+    connecting: 'Connecting…',
+    voiceNeedsSetup: 'Voice isn\'t set up yet — the guide can\'t listen right now, but you can still type or tap and everything works the same way.',
+    voiceError: 'The voice connection dropped. You can still type or tap — or tap the microphone to try again.',
     tapMicHint: 'Tap the microphone and tell me what you need — or type below.',
     typePlaceholder: 'Type here, or tap the mic to talk…',
     send: 'Send',
@@ -89,6 +95,9 @@ export const STRINGS: Record<Lang, UiStrings> = {
     listening: 'Escuchando…',
     thinking: 'Pensando…',
     speaking: 'Tu guía está hablando…',
+    connecting: 'Conectando…',
+    voiceNeedsSetup: 'La voz aún no está configurada — la guía no puede escucharte ahora, pero puedes escribir o tocar y todo funciona igual.',
+    voiceError: 'Se perdió la conexión de voz. Puedes escribir o tocar — o tocar el micrófono para intentarlo de nuevo.',
     tapMicHint: 'Toca el micrófono y dime lo que necesitas — o escribe abajo.',
     typePlaceholder: 'Escribe aquí, o toca el micrófono para hablar…',
     send: 'Enviar',

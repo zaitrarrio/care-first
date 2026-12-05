@@ -68,6 +68,13 @@ export function displayName(raw: string, type: string): string {
   return creds.length ? `${base}, ${creds.join(' ')}` : base;
 }
 
+/** Append a sentence-ending period unless the text already ends with one.
+ * Provider names often end in a period already ("Maryland Sleep Doc
+ * Inc."), so "Opening the profile for X." must not become "X..". */
+export function endSentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
 export function formatPhone(raw: string): string {
   return raw || '';
 }
