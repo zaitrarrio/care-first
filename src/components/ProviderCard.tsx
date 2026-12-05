@@ -27,7 +27,7 @@ export default function ProviderCard({ provider, distance, nearest, onOpen }: Ca
           {isVirtual(provider) && <span className="badge badge-virtual">Virtual Provider</span>}
         </div>
         <div className="pc-rating">Be the First to Review</div>
-        <div className="pc-specialty">Specialty: {specialty || 'Not Available'}</div>
+        {specialty ? <div className="pc-specialty">Specialty: {specialty}</div> : null}
         {enrichment?.rating && (
           <div className="pc-rating-real" aria-label={`Rated ${enrichment.rating.average.toFixed(1)} out of 5 from ${enrichment.rating.count} ${enrichment.rating.count === 1 ? 'rating' : 'ratings'}`}>
             <StarIcon size={18} />

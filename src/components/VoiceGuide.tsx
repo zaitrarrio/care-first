@@ -6,11 +6,12 @@
 // without voice support still works fully.
 //
 // First paint on a phone, in order: slim top bar (presence + language +
-// voice toggle), the opening guide bubble (the single seeded greeting),
-// a quiet context line with the location, starter chips in first-person
-// voice, then the conversation and the composer at the end of the
-// transcript — plus a collapsed 48px bar pinned to the bottom that
-// expands into the full composer on focus/tap.
+// voice toggle), the visible serif headline (the page's promise), the
+// opening guide bubble (the single seeded greeting), a quiet context line
+// with the location, all six starter chips in first-person voice, then the
+// conversation and the composer at the end of the transcript — plus a
+// collapsed 48px bar pinned to the bottom that expands into the full
+// composer on focus/tap.
 //
 // The conversation logic lives in useAssistantEngine (shared with the
 // floating AssistantDock on the directory views); this file is the
@@ -130,8 +131,6 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
   return (
     <main className="voice-page" id="main" data-voice-logic={VOICE_LOGIC_VERSION}>
       <div className="voice-col">
-        <h1 className="visually-hidden" tabIndex={-1}>{s.taskHeading}</h1>
-
         {/* Slim top bar: presence, language, voice toggle. */}
         <div className="guide-topbar">
           <span className="presence">
@@ -155,6 +154,12 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
             </button>
           </div>
         </div>
+
+        {/* The editorial headline, set in the Fraunces display face — the
+            page's promise. The greeting bubble below it does the
+            conversational work (who I am, what to say), so the two never
+            repeat each other. */}
+        <h1 className="voice-headline" tabIndex={-1}>{s.taskHeading}</h1>
 
         {/* Conversation — the greeting bubble is the single seeded greeting. */}
         <section className="voice-chat" aria-label="Conversation with Care Guide">
@@ -181,10 +186,12 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
             )}
           </p>
 
-          {/* Starter chips in first-person voice, under the greeting. */}
+          {/* Starter chips in first-person voice, under the greeting — all
+              six, so the column feels complete on first paint instead of
+              ending in empty space. */}
           {!hasUserMessage && (
             <div className="voice-chips" aria-label="Quick choices">
-              {QUICK_CHIPS.slice(0, 3).map((chip) => (
+              {QUICK_CHIPS.map((chip) => (
                 <button key={chip.id} className="chip" onClick={() => engine.onChipTap(lang === 'es' ? chip.labelEs : chip.labelEn)}>
                   {lang === 'es' ? chip.labelEs : chip.labelEn}
                 </button>

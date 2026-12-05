@@ -180,7 +180,7 @@ try {
   }));
   execSync(`npx tsc -p ${join(outDir5, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
   const i18n = require(join(outDir5, 'i18n.js'));
-  eq('logic version bumped to the design overhaul', VOICE_LOGIC_VERSION, '2026-12-05-design');
+  eq('logic version bumped to the design fixes', VOICE_LOGIC_VERSION, '2026-12-05-design-fixes');
   check('starter chips are first-person', QUICK_CHIPS.every((c) => c.labelEn.startsWith('I need ')));
   eq('starter chip "I need a dentist" parses as dental', parseInput('I need a dentist', 'en').search?.categoryId, 'dental');
   eq('starter chip "I need a doctor for a check-up" parses as primary care', parseInput('I need a doctor for a check-up', 'en').search?.categoryId, 'primary-care');
@@ -209,6 +209,30 @@ try {
   const one = speakOneResult({ name: 'Aasma Sheikh, MD', specialty: 'Internal Medicine', distance: 0.5, phone: '(410) 740-7890' }, 1, 'en');
   check('one result reads name/specialty/distance/phone', one.includes('Aasma Sheikh') && one.includes('Internal Medicine') && one.includes('0.5 miles') && one.includes('(410) 740-7890'));
   check('followup offers next/call/nearer', /next/i.test(speakFollowup(851, 3, 'en')));
+
+  // --- Profile display facts (src/lib/profileFacts.ts) ---
+  // Omit-if-unknown: only Female/Male is a real gender value ("Other" is
+  // how the feed marks organisations), and only the three known accepting
+  // states produce a label. Compiled like i18n.ts, in its own temp tree.
+  console.log('Profile facts:');
+  const outDir6 = mkdtempSync(join(tmpdir(), 'profilefacts-smoke-'));
+  writeFileSync(join(outDir6, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { module: 'commonjs', target: 'es2022', skipLibCheck: true, strict: true, outDir: outDir6, rootDir: join(root, 'src/lib') },
+    files: [join(root, 'src/lib/profileFacts.ts')],
+  }));
+  execSync(`npx tsc -p ${join(outDir6, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
+  const profileFacts = require(join(outDir6, 'profileFacts.js'));
+  eq('gender Female stays', profileFacts.displayGender('Female'), 'Female');
+  eq('gender Male stays', profileFacts.displayGender('Male'), 'Male');
+  eq('gender Other is omitted', profileFacts.displayGender('Other'), null);
+  eq('gender missing is omitted', profileFacts.displayGender(null), null);
+  eq('gender undefined is omitted', profileFacts.displayGender(undefined), null);
+  eq('accepting -> Yes', profileFacts.acceptingLabel('accepting'), 'Yes');
+  eq('accepting in some locations -> Yes, at some locations', profileFacts.acceptingLabel('accepting in some locations'), 'Yes, at some locations');
+  eq('not accepting -> No', profileFacts.acceptingLabel('not accepting'), 'No');
+  eq('accepting missing is omitted', profileFacts.acceptingLabel(null), null);
+  eq('accepting unknown value is omitted', profileFacts.acceptingLabel('maybe'), null);
+  rmSync(outDir6, { recursive: true, force: true });
 
   // --- Assistant answer layer (src/lib/assistant.ts) ---
   // Compiled as CommonJS: data.ts imports JSON, which Node ESM cannot load

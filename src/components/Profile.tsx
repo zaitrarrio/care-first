@@ -3,6 +3,7 @@ import type { Provider } from '../lib/data';
 import { ENRICHMENTS, isPCP, isVirtual, primarySpecialty, DATA_LAST_UPDATED } from '../lib/data';
 import type { AppState, Navigate } from '../App';
 import { titleCase, displayName, telHref, directionsUrl } from '../lib/format';
+import { displayGender, acceptingLabel } from '../lib/profileFacts';
 import { ChevronIcon, StarIcon } from './icons';
 
 function Accordion({ title, children, defaultOpen = false }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
@@ -40,6 +41,12 @@ export default function Profile({ providers, state, navigate }: {
   const name = displayName(provider.name, provider.type);
   const specialty = titleCase(primarySpecialty(provider));
   const virtual = isVirtual(provider);
+  // Omit-if-unknown: a field the dataset does not know is left out of the
+  // page entirely — never printed as "Not Available", never invented.
+  // Gender "Other" is how the feed marks organisations, not a real value.
+  const gender = displayGender(provider.gender);
+  const accepting = acceptingLabel(provider.accepting);
+  const officeLanguages = e?.officeLanguages?.length ? e.officeLanguages : provider.languages;
   const allLocations = [
     ...provider.locations.map((l) => ({ ...l, name: l.facilityType || '', source: 'dataset' as const, virtualOnly: false })),
     ...(e?.extraLocations ?? []).map((l) => ({
@@ -95,12 +102,19 @@ export default function Profile({ providers, state, navigate }: {
 
       <Accordion title="Provider Highlights" defaultOpen>
         <dl className="kv">
-          <dt>Languages Spoken by Provider</dt><dd>Not Available</dd>
-          <dt>Office Languages</dt><dd>{e?.officeLanguages?.join(', ') || (provider.languages.length ? provider.languages.join(', ') : 'Not Available')}</dd>
-          <dt>Accepting New Patients</dt><dd>{provider.accepting === 'accepting' ? 'Yes' : provider.accepting === 'accepting in some locations' ? 'Yes, at some locations' : provider.accepting === 'not accepting' ? 'No' : 'Not Available'}</dd>
-          <dt>Telehealth</dt><dd>{virtual ? 'Yes' : 'Not Available in this dataset'}</dd>
+          {officeLanguages.length > 0 && (
+            <><dt>Office Languages</dt><dd>{officeLanguages.join(', ')}</dd></>
+          )}
+          {accepting !== null && (
+            <><dt>Accepting New Patients</dt><dd>{accepting}</dd></>
+          )}
+          {virtual && (
+            <><dt>Telehealth</dt><dd>Yes</dd></>
+          )}
           <dt>Provider Type</dt><dd>{titleCase(provider.type)}</dd>
-          <dt>Gender</dt><dd>{provider.gender || 'Not Available'}</dd>
+          {gender !== null && (
+            <><dt>Gender</dt><dd>{gender}</dd></>
+          )}
         </dl>
       </Accordion>
 
@@ -137,34 +151,38 @@ export default function Profile({ providers, state, navigate }: {
         <p className="fp-note">Office hours are not included in this dataset.</p>
       </Accordion>
 
-      <Accordion title="Affiliations & Privileges">
-        <dl className="kv">
-          <dt>Medical Group</dt><dd>{e?.medicalGroup ? titleCase(e.medicalGroup) : 'Not Available'}</dd>
-          <dt>Admitting Privileges</dt><dd>{e?.admittingPrivileges?.length ? e.admittingPrivileges.map(titleCase).join(', ') : 'Not Available'}</dd>
-        </dl>
-        {e?.admittingPrivileges && <p className="provenance-line">Affiliation details from live capture Dec 4, 2026.</p>}
-      </Accordion>
+      {(e?.medicalGroup || e?.admittingPrivileges?.length) && (
+        <Accordion title="Affiliations & Privileges">
+          <dl className="kv">
+            {e?.medicalGroup && (
+              <><dt>Medical Group</dt><dd>{titleCase(e.medicalGroup)}</dd></>
+            )}
+            {e?.admittingPrivileges?.length ? (
+              <><dt>Admitting Privileges</dt><dd>{e.admittingPrivileges.map(titleCase).join(', ')}</dd></>
+            ) : null}
+          </dl>
+          {e?.admittingPrivileges && <p className="provenance-line">Affiliation details from live capture Dec 4, 2026.</p>}
+        </Accordion>
+      )}
 
-      <Accordion title="Credentials">
-        {e?.education ? (
-          <ul className="plain-list">
-            {e.education.map((ed, i) => (
-              <li key={i}>{ed.type}: {ed.school} — {ed.year}</li>
-            ))}
-          </ul>
-        ) : (
-          <p>Credentials information is not available for this provider.</p>
-        )}
-        {e?.educationCompleted && <p>Completed Education in {e.educationCompleted} <span className="provenance">(live capture Dec 4, 2026)</span></p>}
-      </Accordion>
+      {(e?.education?.length || e?.educationCompleted) && (
+        <Accordion title="Credentials">
+          {e?.education ? (
+            <ul className="plain-list">
+              {e.education.map((ed, i) => (
+                <li key={i}>{ed.type}: {ed.school} — {ed.year}</li>
+              ))}
+            </ul>
+          ) : null}
+          {e?.educationCompleted && <p>Completed Education in {e.educationCompleted} <span className="provenance">(live capture Dec 4, 2026)</span></p>}
+        </Accordion>
+      )}
 
-      <Accordion title="Awards & Recognitions">
-        {e?.awards ? (
+      {e?.awards && (
+        <Accordion title="Awards & Recognitions">
           <p>{e.awards} Award <span className="provenance">(live capture Dec 4, 2026)</span></p>
-        ) : (
-          <p>Awards information is not available for this provider.</p>
-        )}
-      </Accordion>
+        </Accordion>
+      )}
 
       {e?.rating && (
         <Accordion title="Ratings & Reviews" defaultOpen>
@@ -175,13 +193,18 @@ export default function Profile({ providers, state, navigate }: {
         </Accordion>
       )}
 
-      <Accordion title="More About This Provider">
-        <dl className="kv">
-          <dt>Gender</dt><dd>{provider.gender || 'Not Available'}</dd>
-          <dt>Languages</dt><dd>{provider.languages.length ? provider.languages.join(', ') : 'Not Available'}</dd>
-          <dt>Cultural Competency</dt><dd>Not Available</dd>
-        </dl>
-      </Accordion>
+      {(gender !== null || provider.languages.length > 0) && (
+        <Accordion title="More About This Provider">
+          <dl className="kv">
+            {gender !== null && (
+              <><dt>Gender</dt><dd>{gender}</dd></>
+            )}
+            {provider.languages.length > 0 && (
+              <><dt>Languages</dt><dd>{provider.languages.join(', ')}</dd></>
+            )}
+          </dl>
+        </Accordion>
+      )}
 
       <Accordion title="Plans Accepted" defaultOpen>
         <p>

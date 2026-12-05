@@ -326,6 +326,50 @@ passed; this was the one failure).
   data really is 18 Howard-area ZIPs, so the footer was narrowed to
   match the data (the assistant was the honest one).
 
+## Design fixes (2026-12-05)
+
+Live-browser check of the overhaul found four defects; all fixed here.
+`VOICE_LOGIC_VERSION` is now `2026-12-05-design-fixes`.
+
+- **Peek card (Defect 1, the worst remaining):** the collapsed docked-chat
+  peek rendered broken — the long nowrap action label ("Continue chatting
+  with Care Guide", ~240px) squeezed the flex body to zero width, and the
+  un-truncated name painted over the action. Fixed three ways in
+  `AssistantDock.tsx` / `index.css`: the peek is now a grid with three
+  fixed columns (`auto minmax(0, 1fr) auto`); name AND preview both truncate
+  with an ellipsis; and the action labels are short (`Start a chat` /
+  `Continue`, `Empezar un chat` / `Continuar` in `i18n.ts`) so the body
+  always keeps real width. The expanded panel composer was stacked for the
+  same reason: Talk on its own full-width row, text input on its own
+  full-width row — the old side-by-side row squeezed the input to ~130px
+  on a phone so the placeholder truncated ("Message Care G…").
+- **Visible serif headline (Defect 2):** the guide H1 was `visually-hidden`.
+  It is now a visible `.voice-headline` in Fraunces 600 at 32px (28px on
+  phones), placed under the top bar. Copy complements the greeting instead
+  of repeating it: headline "Find the right care, close to home" (the
+  page's promise) vs. the greeting bubble ("I'm your Care Guide — I'm here
+  to help you find a doctor, dentist, or urgent care near you…"). The
+  coordinator's earlier "no big headline on first paint" reading is
+  explicitly overruled by the live check.
+- **Landing sparseness (Defect 3):** the footer is now compact — one-line
+  disclaimer up front, the full legal text behind a "Details" disclosure
+  (`Footer.tsx`, `margin-top` 56→32px, padding 36→24px) — and the guide
+  shows all six starter chips on first paint instead of three, so the
+  column feels complete; `.voice-page` bottom padding 64→32px.
+- **Profile gaps (Defect 4):** omit-if-unknown, via new pure helpers in
+  `src/lib/profileFacts.ts` (`displayGender`: only Female/Male is real —
+  "Other" marks organisations, 305 records; `acceptingLabel`: only the
+  three known states produce a label, 64 records have none). `Profile.tsx`
+  no longer prints "Not Available" anywhere: "Languages Spoken by
+  Provider" and "Cultural Competency" rows are gone, Office Languages /
+  Accepting / Telehealth / Gender rows render only when known, and the
+  Affiliations, Credentials, Awards, and More About accordions render only
+  when they have something to show. `ProviderCard.tsx` omits the Specialty
+  line when a provider has none (64 records). The Results filter-panel
+  notes and the search data-notices still say a filter "is not included in
+  this dataset" — those are honest explanations of filter behaviour, not
+  data placeholders, so they stay.
+
 ## Design overhaul (2026-12-05)
 
 Council of four experts + a critical reviewer; the critic attacked the
