@@ -258,13 +258,13 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   function suggestionsForResults(total: number, shownCount: number, langNow: Lang): Suggestion[] {
     const out: Suggestion[] = [];
     if (shownCount < total) {
-      out.push({ label: langNow === 'es' ? 'Más resultados' : 'Next results', phrase: langNow === 'es' ? 'siguiente' : 'next', action: 'next' });
+      out.push({ label: langNow === 'es' ? 'Muéstrame algunos más' : 'Show me a few more', phrase: langNow === 'es' ? 'siguiente' : 'next', action: 'next' });
     }
-    out.push({ label: langNow === 'es' ? 'Llamar al primero' : 'Call the first one', phrase: langNow === 'es' ? 'llamar' : 'call', action: 'callFirst' });
-    out.push({ label: langNow === 'es' ? 'Indicaciones al primero' : 'Directions to the first', phrase: langNow === 'es' ? 'direcciones' : 'directions', action: 'directionsFirst' });
+    out.push({ label: langNow === 'es' ? 'Llama al más cercano' : 'Call the closest one', phrase: langNow === 'es' ? 'llamar' : 'call', action: 'callFirst' });
+    out.push({ label: langNow === 'es' ? '¿Cómo llego?' : 'How do I get there?', phrase: langNow === 'es' ? 'direcciones' : 'directions', action: 'directionsFirst' });
     out.push({ label: langNow === 'es' ? 'Ver todos en el directorio' : 'See all in the directory', phrase: langNow === 'es' ? 'ver todos' : 'see all', action: 'seeAll' });
-    out.push({ label: langNow === 'es' ? 'Más cerca' : 'Nearer', phrase: langNow === 'es' ? 'más cerca' : 'nearer' });
-    out.push({ label: langNow === 'es' ? 'Más lejos' : 'Farther', phrase: langNow === 'es' ? 'más lejos' : 'farther' });
+    out.push({ label: langNow === 'es' ? 'Un poco más cerca de casa' : 'A little closer to home', phrase: langNow === 'es' ? 'más cerca' : 'nearer' });
+    out.push({ label: langNow === 'es' ? 'Puedo ir más lejos' : 'I’m happy to go farther', phrase: langNow === 'es' ? 'más lejos' : 'farther' });
     return out;
   }
 
@@ -464,11 +464,11 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       updateSession({
         suggestions: total > 0
           ? [
-            { label: langRef.current === 'es' ? 'Muéstralos' : 'Show them', phrase: langRef.current === 'es' ? 'muéstralos' : 'show them', action: 'showResults' },
+            { label: langRef.current === 'es' ? 'Muéstrame algunos más' : 'Show me a few more', phrase: langRef.current === 'es' ? 'muéstralos' : 'show them', action: 'showResults' },
             { label: langRef.current === 'es' ? 'Ver todos en el directorio' : 'See all in the directory', phrase: langRef.current === 'es' ? 'ver todos' : 'see all', action: 'seeAll' },
-            { label: langRef.current === 'es' ? 'Más lejos' : 'Farther', phrase: langRef.current === 'es' ? 'más lejos' : 'farther' },
+            { label: langRef.current === 'es' ? 'Puedo ir más lejos' : 'I’m happy to go farther', phrase: langRef.current === 'es' ? 'más lejos' : 'farther' },
           ]
-          : [{ label: langRef.current === 'es' ? 'Más lejos' : 'Farther', phrase: langRef.current === 'es' ? 'más lejos' : 'farther' }],
+          : [{ label: langRef.current === 'es' ? 'Puedo ir más lejos' : 'I’m happy to go farther', phrase: langRef.current === 'es' ? 'más lejos' : 'farther' }],
       });
       speakSequence([{ text: ans.speak }]);
       return;

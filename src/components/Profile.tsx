@@ -3,13 +3,14 @@ import type { Provider } from '../lib/data';
 import { ENRICHMENTS, isPCP, isVirtual, primarySpecialty, DATA_LAST_UPDATED } from '../lib/data';
 import type { AppState, Navigate } from '../App';
 import { titleCase, displayName, telHref, directionsUrl } from '../lib/format';
+import { ChevronIcon, StarIcon } from './icons';
 
 function Accordion({ title, children, defaultOpen = false }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <section className="accordion">
       <button className="acc-header" onClick={() => setOpen(!open)} aria-expanded={open}>
-        {title} <span className="caret">{open ? '▴' : '▾'}</span>
+        {title} <span className="caret"><ChevronIcon direction={open ? 'up' : 'down'} size={18} /></span>
       </button>
       {open && <div className="acc-body">{children}</div>}
     </section>
@@ -25,12 +26,12 @@ export default function Profile({ providers, state, navigate }: {
   const provider: Provider | undefined = providers?.find((p) => p.npi === state.npi);
   const e = state.npi ? ENRICHMENTS[state.npi] : undefined;
 
-  if (!providers) return <main className="profile-page"><p className="loading">Loading providers…</p></main>;
+  if (!providers) return <main className="profile-page" id="main"><p className="loading">Loading providers…</p></main>;
   if (!provider) {
     return (
-      <main className="profile-page">
-        <button className="back-link" onClick={() => navigate({ view: 'home' })}>‹ Back to search</button>
-        <h1>Provider not found</h1>
+      <main className="profile-page" id="main">
+        <button className="back-link" onClick={() => navigate({ view: 'home' })}><ChevronIcon direction="left" size={18} /> Back to search</button>
+        <h1 tabIndex={-1}>Provider not found</h1>
         <p>No provider with NPI {state.npi} exists in this dataset (Howard County QHP providers only).</p>
       </main>
     );
@@ -58,19 +59,20 @@ export default function Profile({ providers, state, navigate }: {
   }
 
   return (
-    <main className="profile-page">
-      <button className="back-link" onClick={() => navigate({ view: 'results' })}>‹ Back to search results</button>
+    <main className="profile-page" id="main">
+      <button className="back-link" onClick={() => navigate({ view: 'results' })}><ChevronIcon direction="left" size={18} /> Back to search results</button>
       <div className="profile-head">
         <div>
-          <h1>{name}</h1>
+          <h1 tabIndex={-1}>{name}</h1>
           <p className="profile-specialty">{specialty}</p>
           <div className="pc-badges">
             {isPCP(provider) && <span className="badge badge-pcp">PCP</span>}
             {virtual && <span className="badge badge-virtual">Virtual Provider</span>}
           </div>
           {e?.rating ? (
-            <p className="pc-rating-real">
-              ★ {e.rating.average.toFixed(1)} · {e.rating.count} Rating · {e.rating.recommendPercent}% Recommend
+            <p className="pc-rating-real" aria-label={`Rated ${e.rating.average.toFixed(1)} out of 5 from ${e.rating.count} ${e.rating.count === 1 ? 'rating' : 'ratings'}`}>
+              <StarIcon size={18} />
+              <span>{e.rating.average.toFixed(1)} · {e.rating.count} {e.rating.count === 1 ? 'rating' : 'ratings'} · {e.rating.recommendPercent}% recommend</span>
               <span className="provenance"> (live capture Dec 4, 2026)</span>
             </p>
           ) : (
@@ -166,7 +168,7 @@ export default function Profile({ providers, state, navigate }: {
 
       {e?.rating && (
         <Accordion title="Ratings & Reviews" defaultOpen>
-          <p><strong>{e.rating.recommendPercent}% Recommend</strong> · {e.rating.average.toFixed(1)} average · {e.rating.count} Rating</p>
+          <p><strong>{e.rating.recommendPercent}% recommend</strong> · {e.rating.average.toFixed(1)} average · {e.rating.count} {e.rating.count === 1 ? 'rating' : 'ratings'}</p>
           <p className="provenance-line">Rating details from live capture Dec 4, 2026. Ratings are not included in the QHP dataset.</p>
           <button className="btn btn-outline" disabled title="Reviews are not collected in this clone">Review this provider</button>{' '}
           <button className="btn btn-outline" disabled title="Reviews are not collected in this clone">See Rating Breakdown</button>

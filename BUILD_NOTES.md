@@ -326,6 +326,280 @@ passed; this was the one failure).
   data really is 18 Howard-area ZIPs, so the footer was narrowed to
   match the data (the assistant was the honest one).
 
+## Design overhaul (2026-12-05)
+
+Council of four experts + a critical reviewer; the critic attacked the
+first synthesis and the revisions below are mandatory, not optional.
+`VOICE_LOGIC_VERSION` is now `2026-12-05-design`. New dependencies, and
+the only ones: `@fontsource-variable/fraunces` and
+`@fontsource-variable/source-sans-3` (self-hosted, imported in main.tsx).
+
+### Design system
+- **Type:** Fraunces variable 600 only, `font-variation-settings: "opsz"
+  auto, "SOFT" 0, "WONK" 0` (WONK off is mandatory — it reads
+  playful/childish when on), for display headings at 28px+ only
+  (Landing H1 40px/1.08, guide task heading, directory H1 28px/1.20,
+  hero 36px, profile H1 32px/1.12). Source Sans 3 variable 400–600 for
+  everything else. Fallbacks: Fraunces → Georgia, "Times New Roman",
+  serif; Source Sans 3 → "Segoe UI", -apple-system, BlinkMacSystemFont,
+  Roboto, "Helvetica Neue", Arial, sans-serif. Fraunces at 600 did NOT
+  show vanishing hairlines here, so no Newsreader fallback was needed —
+  but that was judged from the built CSS/font files only, not a live
+  low-DPI render. Weight 800 banned site-wide; sans capped at 600.
+  Sentence case everywhere; all-caps killed except true acronyms
+  (PCP, ZIP, NPI). Scale: guide bubbles 18px/1.65, directory body
+  16px/1.55, dock bubbles 16px/1.55, small/meta 15px, caption 13px,
+  micro-labels 12px/600/+0.06em, buttons/chips 16px/600, inputs ≥16px
+  (dock input raised 15px → 16px).
+- **Palette:** page #FAF8F5 flat (no gradient wash), cards pure white,
+  soft #F1F5F9, tint #EAF2FB (guide presence + active voice only), ink
+  #1B2A3A, text #33475C, accent #2563A8, accent-dark #1D4E86. Gold
+  deleted; ratings in ink. Card hairlines are warm-neutral #E4DED6
+  (the critic caught the old cool #DCE4EC clashing with the warm page).
+  Input borders #4A7FB8 (4.18:1 on white, passes 3:1). Shadows are
+  neutral ink, single-direction, low opacity. No blue page background,
+  no blue hero panel, no gradients anywhere. The unenforceable
+  "blue at most once per viewport" rule was DROPPED; the real rule is
+  blue is the single accent — primary actions and the guide's presence
+  only; links use accent-dark.
+- **Shape:** cards/panels 12px, inputs/selects 10px, bubbles 14px with
+  one 4px corner on the speaker side, buttons 10px. 999px pills ONLY
+  for chips, badges, and the EN/ES toggle (not buttons, search box,
+  inputs, view toggle, location pill). The Talk button is rectangular
+  10px (see below), not a pill.
+- **Icons:** one `src/components/icons.tsx` — thin-stroke inline SVG,
+  1.75px stroke, 24px grid, round caps/joins, currentColor, fill none
+  except the star. Sound-line mark, send arrow, close X, directions
+  route, call handset, person, building, search, location, menu,
+  chevron, FILLED ink star (an outline star reads as "zero stars")
+  with count text ("1 rating"). All emoji/dingbat/text-glyph icons
+  replaced everywhere (Header, Home, Results, Profile, App notice,
+  dock). Minimum rendered icon size 18px. No icon where the label
+  already says it plainly.
+- **Provider cards:** initial-letter circles DELETED. Replacement is a
+  12px-radius soft rectangle in the soft surface with a thin-stroke
+  mark — person for individuals, building for organisations — in
+  muted, 20px. Never a circle, never a stock photo, never an
+  illustration.
+- **Map pins:** 24px, accent fill, white number at 11px/700, soft
+  neutral shadow `0 1px 3px rgba(27,42,58,0.25)`, with a 44px
+  transparent hit ring.
+
+### The critic's three weakest points — and exactly how each was fixed
+1. **"Talk with your guide" pill → rectangular "Talk out loud" button.**
+   The 104px mic disc, red listening state, pulsing ring, breathing
+   ring, and every infinite/pulsing animation are deleted. Voice is
+   ONE rectangular button (10px radius, accent fill, white text, 56px
+   tall) labelled "Talk out loud" with the sound-line mark on the left.
+   The label itself changes with state INSIDE the button: idle "Talk
+   out loud"; listening "Listening — tap to stop"; speaking "Speaking
+   — tap to stop"; thinking/connecting "Connecting…" (disabled /
+   aria-disabled). The full label is used in the dock too — never
+   shortened to "Talk". Below it, one static status line in ink tied
+   to the engine state ("I'm listening — speak now" / "I'm reading the
+   results out for you"). State is label text + a tint background on
+   the button container when active, never colour alone, never
+   animation. On ≤480px the Talk button is a full-width row ABOVE the
+   text input. The sound toggle is text-only ("Voice on"/"Voice off",
+   small sound-line mark). "Microphone" now appears ONLY in the
+   micDenied/noMicSupport permission copy; every other use was
+   rewritten ("Tap Talk out loud…", voice.ts stop-turn line,
+   geminiLive.ts internal error strings).
+2. **"CG" monogram → sound-line pebble + text label.** The smiley-face
+   SVG and ALL ✦ dingbats are deleted; initials are dropped entirely
+   (they read as a corporate logo and break in Spanish). The guide's
+   presence is ONE consistent non-face mark: a 32px soft pebble in
+   #EAF2FB containing ONLY the sound-line mark in #2563A8, always
+   paired with the full text label "Care Guide" (15px/600) immediately
+   to its right, never the mark alone. In chat bubbles (28px) the same
+   pebble with the name in the bubble header text. Language-neutral.
+3. **Sticky full composer → collapsed expanding bar + visualViewport.**
+   The full composer is NOT sticky on landing (the critic proved the
+   keyboard math fails at 360px). It lives at the END of the
+   transcript, PLUS a single collapsed 48px bar — input only,
+   placeholder "Message Care Guide", no Talk button — that sticks to
+   the bottom and EXPANDS to the full composer on focus/tap, lifting
+   with visualViewport so it sits above the keyboard. Composer order:
+   text input + Send + Talk out loud beside it (desktop) / Talk as a
+   separate full-width row above the input (phone).
+
+### Other critic-driven fixes
+- **Muted contrast failure:** the council's #64748B on #FAF8F5 is
+  4.49:1 — FAILS AA. Muted is now #5B6B7F: 5.14:1 on #FAF8F5, 5.45:1
+  on white (computed, `scripts/contrast-check.mjs` — see table below).
+- **Motion contradiction resolved:** NO infinite or pulsing animation
+  anywhere, including the sound-line bars — bars are STATIC except for
+  a single 140ms opacity/background transition on state change. There
+  are zero `@keyframes` left in the CSS. The reduced-motion media
+  query stays and covers the JS smooth-scroll paths (scrollIntoView /
+  scrollTo gated on `matchMedia('(prefers-reduced-motion: reduce)')`).
+- **Dock modality DECIDED — non-modal:** the dock exists so a visitor
+  can keep browsing while chatting, so a focus trap would break its
+  job. NO focus trap, background stays interactive and scrollable;
+  focus moves into the panel on open, returns to the peek/trigger on
+  close, Escape closes, panel is `role="dialog"` WITHOUT aria-modal.
+  Home modals got the same treatment (Escape + explicit Close button +
+  focus return, no trap) and the decision is noted here.
+- **Blue-once rule dropped** (unenforceable; see Palette above).
+- **Provider-circle replacement specified** (soft rectangle + person /
+  building mark, see above).
+- **Star filled, not outline** (see Icons above).
+
+### Conversation first
+- Landing/guide first paint on a phone, in order: (1) slim top bar —
+  presence pebble + "Care Guide" + "Here to help", language toggle,
+  text-only Voice on/off toggle; no hero card, no big headline, no
+  tagline. (2) The opening guide bubble ALREADY in the transcript —
+  the single greeting from `greetingFor()`, seeded once on mount; the
+  hero's duplicate greeting is deleted, no second pre-seeded bubble.
+  (3) Quiet context line under the greeting: "Your location: Columbia,
+  MD 21044 — Change" (Change target ≥44px); tapping opens the ZIP
+  field inline in the chat. (4) Starter chips in first-person voice
+  under the greeting ("I need a dentist", "I need a doctor for a
+  check-up", "I need urgent care") — QUICK_CHIPS reworded; all six
+  chips are first-person and their labels still parse to the same
+  categories. (5) Composer as above.
+- Results as recommendations: the guide's spoken-style intro is
+  already a visible guide bubble in the flow (presentResults pushes
+  it); cards render directly beneath it, the count header is demoted
+  to a quiet line ("851 providers found · Showing 1–3 of 851"), the
+  circled index badge is removed from chat cards, "Be the First to
+  Review" is removed from chat cards (it stays on the profile and
+  directory card), the PCP badge becomes plain words ("Your primary
+  care doctor") in chat cards, actions are Call (primary) / Directions
+  (secondary) / View profile (quiet link). Follow-up after cards in
+  the guide's voice with reply chips. Empty results are a guide bubble
+  plus "Look farther out" / "Try something else" chips (strings moved
+  into i18n.ts — they were hardcoded EN/ES in VoiceGuide.tsx).
+- Dock on directory views: the closed dingbat button is replaced by a
+  visible PEEK — a small card pinned bottom-right (desktop ~320px;
+  mobile a full-width bottom bar): presence pebble + "Care Guide" +
+  ONE line of live preview (the guide's last message, else the
+  greeting), truncated to one line, updated from the session store on
+  every message, plus a text button "Chat with Care Guide" /
+  "Continue chatting with Care Guide". The peek IS the button that
+  opens the panel. Never auto-opens on navigation.
+- Copy: warm first-person guide voice; operating instructions deleted;
+  suggestion/follow-up labels in person language ("Show me a few more",
+  "Call the closest one", "How do I get there?", "A little closer to
+  home", "I'm happy to go farther", "I'd prefer a female doctor") —
+  LABELS only, the underlying parser phrases (next/call/directions/
+  nearer/farther/show them/muéstralos/siguiente/llamar/direcciones/más
+  cerca/más lejos) are unchanged. Honest data-scope disclosure stays
+  as a quiet footnote under the composer and a short bubble after
+  first results; never in the greeting. All answerAbout anchors kept
+  (5,641, 2026-09-22, 40, guest, ZIP-code centers, don't need an
+  account, unofficial).
+
+### Accessibility (all implemented)
+- Contrast verified by computation for every new token
+  (`scripts/contrast-check.mjs`, run in CI-less verification below).
+  Footer-copy opacity deleted (solid passing colour). Disabled
+  buttons: no global opacity 0.5 — solid muted fill + white text +
+  aria-disabled where needed. Placeholder #3D5A75 opacity 1.
+  Input/card borders 3:1 for inputs.
+- Focus: outline:none removed from .search-box input (the
+  :focus-within ring on the container is the indicator);
+  .text-input:focus ring in #1F63AD; two-layer focus (3px white
+  outline + 5px ink shadow) on blue buttons (.btn-primary, .view-toggle
+  active, .lang-btn active, peek, talk button). Skip link as first
+  element in App.tsx targeting main; on view change focus moves to
+  the view's h1 (tabIndex -1). Header menu language items get
+  aria-pressed; document.documentElement.lang = lang on change.
+  aria-pressed on view-toggle/qf-btn toggles. aria-labels added to
+  the two Results filter inputs and the location-modal input; ZIP
+  placeholder must not look like a filled value.
+- Live regions: aria-live removed from the .voice-chat containers;
+  interim transcript bubble aria-live="off" with its "Hearing you now"
+  label moved into i18n.ts; ONLY completed guide replies are
+  announced, through ONE visually hidden polite status; no
+  scrollIntoView on interim updates; smooth scrolling gated on
+  prefers-reduced-motion.
+- Glyphs: every decorative glyph aria-hidden="true"; dock sound button
+  gets an explicit aria-label + aria-pressed (title-only labelling
+  removed everywhere, including the old floating button's title).
+  Rating gets aria-label "Rated X out of 5 from N ratings" with the
+  star hidden. Footer spans are now plain text with no underline.
+  Dock panel gets a real h2; VoiceGuide h1 is a visually hidden
+  task-oriented heading ("Find care near you — tell me what you
+  need") while the visible "Care Guide" wordmark stays as a brand
+  mark. (Consequence: the spec's "guide H1 32px" has no visible
+  instance — the brief also forbids a big headline on first paint, so
+  the hidden task heading wins.)
+- Touch targets: every interactive element ≥44px — lang/sound buttons
+  (12px 16px), .btn-sm (12px 18px), qf-btn/view-toggle/pagination/
+  menu items (vertical padding ≥11px), icon-btn 44×44, both close
+  buttons (44×44 inline-flex centred), clear-btn (44×44), inline
+  links (padding 10px 4px + negative margin), dock quick chips (same
+  padding as main chips), map pins (44px hit area; visual pin 24px
+  with a transparent hit ring) + Leaflet zoom controls overridden to
+  44px.
+- Responsive: below 640px the dock panel becomes a full-width bottom
+  sheet (left 0 right 0 bottom 0, radius 24px 24px 0 0, height 100dvh
+  with 100vh fallback); header hides .header-network below 640px,
+  padding 12px 16px, wordmark min-width 0; network dropdown min-width
+  0 + max-width calc(100vw - 40px); .search-box input and .voice-input
+  min-width 0; voice-tools stays column below 640px; overflow-wrap:
+  anywhere on .pc-name/.voice-card-name/h1/h2/.pc-address/
+  .header-network + overflow-x:clip on body; map capped at
+  min(360px, 50vh) below 640px with a visible touch hint, and the List
+  View toggle sits above the map in the results header.
+
+### Contrast table (computed, `node scripts/contrast-check.mjs`)
+| Foreground | Background | Ratio | Requirement |
+|---|---|---|---|
+| #5B6B7F muted | #FAF8F5 page | 5.14:1 | 4.5:1 |
+| #5B6B7F muted | #FFFFFF | 5.45:1 | 4.5:1 |
+| #33475C text | #FAF8F5 | 9.02:1 | 4.5:1 |
+| #33475C text | #FFFFFF | 9.56:1 | 4.5:1 |
+| #1B2A3A ink | #FAF8F5 | 13.77:1 | 4.5:1 |
+| #FFFFFF | #2563A8 accent | 6.12:1 | 4.5:1 |
+| #1D4E86 accent-dark | #FFFFFF | 8.45:1 | 4.5:1 |
+| #1D4E86 accent-dark | #FAF8F5 | 7.97:1 | 4.5:1 |
+| #2563A8 accent | #FFFFFF | 6.12:1 | 4.5:1 |
+| #3D5A75 placeholder | #FFFFFF | 7.20:1 | 4.5:1 |
+| #276A45 success | #E7F3EC soft | 5.70:1 | 4.5:1 |
+| #276A45 success | #FFFFFF | 6.49:1 | 4.5:1 |
+| #FFFFFF | #5B6B7F muted (disabled buttons) | 5.45:1 | 4.5:1 |
+| #1F63AD focus ring | #FFFFFF | 6.09:1 | 3:1 non-text |
+| #4A7FB8 input border | #FFFFFF | 4.18:1 | 3:1 non-text |
+| (old #64748B on #FAF8F5 was 4.49:1 — FAILS AA, replaced) |
+
+### Verification (2026-12-05)
+- `npm run build` clean (tsc + Vite 8; only the pre-existing chunk-size
+  warning). Fraunces + Source Sans 3 variable woff2 files are bundled
+  into dist/assets.
+- `npm run test:voice`: **210 passed, 0 failed** (197 existing + 13
+  new: logic version, first-person chips + their parsing, stop reply
+  says "Talk out loud" not "microphone", talk labels, voice error
+  without "microphone", permission copy keeps it, placeholder never
+  mentions the mic, no emoji/dingbats in any UI string, scope-footnote
+  anchors). NO existing test expectation was changed — every anchor
+  the brief listed survived the rewrites verbatim (greetingFor,
+  confirm-location Columbia, unknown "didn't quite catch", help
+  "primary care doctor", speakResultsIntro count / "couldn't find
+  any", speakFollowup /next/, countAnswer, answerAbout anchors,
+  reviews naming Viswanathan).
+- `node scripts/contrast-check.mjs`: all 15 checks pass (table above).
+- `npm run preview` on port 4177 serves voice home 200 and
+  /providers.json 200 (2,832,058 B); the served JS hash matches the
+  fresh dist build and contains the `2026-12-05-design` marker.
+- Grep of src/ AND the served bundle: zero emoji/dingbat characters
+  (U+1F300–U+1FAFF / U+2600–U+27BF, plus ✦ ★ ⌕ ☰ ▾ ▴ × ‹ › ↑ 🎙️ 🔊
+  🔇); "microphone" appears only in i18n.ts micDenied (permission
+  copy) — 2 occurrences in the bundle, both that string. Zero
+  AudioContext / webkitAudioContext / AudioWorklet / ScriptProcessor /
+  AnalyserNode / speechSynthesis / SpeechRecognition in the bundle.
+  Zero `font-weight: 800` in src or dist CSS (the "800" hits in a
+  naive grep are PCM hex constants, a comment, and Leaflet's
+  z-index:800). Zero `@keyframes` in the CSS. Dock input is 16px in
+  the built CSS; Talk button is 56px tall, 10px radius.
+- Not verified (needs a live browser / real phone): visual proof of
+  the new design, the over-60 5-second recognition test for "Talk out
+  loud", real-phone keyboard measurements for the collapsed composer,
+  Fraunces 600 hairlines at 28px on a low-DPI screen, and the dock
+  peek not covering results on a small phone.
+
 ## Gemini Live voice (2026-12-04)
 
 The voice layer is now Gemini Live, per the user's direction: "use

@@ -863,7 +863,7 @@ export class GeminiLiveVoice {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       this.connecting = false;
       this.opts.events?.onStatus?.('unavailable');
-      this.opts.events?.onError?.('voice session ended — please tap the microphone to start again');
+      this.opts.events?.onError?.('voice session ended — please tap Talk out loud to start again');
       return;
     }
     this.reconnectAttempts++;
@@ -897,10 +897,10 @@ export class GeminiLiveVoice {
       const name = (e as Error)?.name ?? '';
       if (name === 'NotAllowedError' || name === 'SecurityError') {
         this.opts.events?.onStatus?.('denied');
-        this.opts.events?.onError?.('microphone access is off');
+        this.opts.events?.onError?.('audio input access is off');
       } else {
         this.opts.events?.onStatus?.('unsupported');
-        this.opts.events?.onError?.('no microphone was found');
+        this.opts.events?.onError?.('no audio input was found');
       }
       return;
     }
@@ -941,7 +941,7 @@ export class GeminiLiveVoice {
       // MediaStreamTrackProcessor unavailable after all — the session can
       // still speak typed replies; only live mic input is off.
       this.opts.events?.onStatus?.('unsupported');
-      this.opts.events?.onError?.('this browser cannot stream microphone audio to the voice session');
+      this.opts.events?.onError?.('this browser cannot stream audio input to the voice session');
     }
   }
 

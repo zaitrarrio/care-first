@@ -1,13 +1,23 @@
 // Floating Care Guide — the same conversational assistant as the full-page
 // guide, docked in a panel on the directory / results / profile views.
 // The conversation lives in the session store, so opening or closing this
-// panel (or navigating between views) never loses a word of it. The panel
-// starts closed; the floating button is always visible on classic views.
+// panel (or navigating between views) never loses a word of it.
+//
+// Closed, the dock is a visible peek card: presence pebble + "Care Guide"
+// + one line of live preview (the guide's last message, else the greeting)
+// + a text button. The peek IS the button that opens the panel.
+// The panel is NON-MODAL by design (the dock exists so a visitor can keep
+// browsing while chatting): no focus trap, background stays interactive
+// and scrollable — but focus moves into the panel on open, returns to the
+// peek on close, Escape closes it, and it is role="dialog" without
+// aria-modal. It never auto-opens on navigation.
 import { useEffect, useRef, useState } from 'react';
 import { QUICK_CHIPS, VOICE_LOGIC_VERSION } from '../lib/voice';
 import type { Lang } from '../lib/voice';
 import { useAssistantEngine } from '../lib/useAssistantEngine';
 import AssistantResultCard from './AssistantResultCard';
+import TalkButton, { PresencePebble } from './TalkButton';
+import { CloseIcon, SoundLineIcon } from './icons';
 import type { AppState, Navigate } from '../App';
 
 export default function AssistantDock({ providers, state, navigate, lang, onLangChange }: {
@@ -21,60 +31,121 @@ export default function AssistantDock({ providers, state, navigate, lang, onLang
   const { session, s } = engine;
   const [open, setOpen] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const peekRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
 
+  // Keep the latest message in view — completed messages only, never on
+  // interim updates, and never smooth-scrolling under reduced motion.
   useEffect(() => {
     if (!open) return;
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [session.messages, engine.interim, open]);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    chatEndRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+  }, [session.messages, open]);
 
-  const micLabel = engine.mic === 'listening' ? s.listening : engine.mic === 'thinking' ? s.thinking : engine.mic === 'speaking' ? s.speaking : engine.mic === 'connecting' ? s.connecting : s.tapToTalk;
+  // Focus into the panel on open; return focus to the peek on close.
+  // (Only after it was actually open — never steal focus on first mount.)
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (open) {
+      closeRef.current?.focus();
+      wasOpenRef.current = true;
+    } else if (wasOpenRef.current) {
+      peekRef.current?.focus();
+      wasOpenRef.current = false;
+    }
+  }, [open]);
+
+  // Escape closes the panel (non-modal: no trap, background stays live).
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
   const shownResults = session.results?.slice(0, session.shown) ?? [];
+  const lastGuide = [...session.messages].reverse().find((m) => m.from === 'guide');
+  const preview = lastGuide?.text ?? '';
+  const hasConversation = session.messages.length > 1;
+
+  function submitInput() {
+    const t = engine.input;
+    engine.setInput('');
+    engine.handleUserText(t);
+  }
 
   return (
     <>
       <button
-        className="assistant-fab"
-        onClick={() => setOpen(!open)}
-        aria-label={open ? s.closeChat : s.askGuide}
+        ref={peekRef}
+        type="button"
+        className="assistant-peek"
+        onClick={() => setOpen(true)}
         aria-expanded={open}
-        title={s.askGuide}
+        aria-label={hasConversation ? s.continueChatting : s.chatWithGuide}
       >
-        <span aria-hidden="true">{open ? '×' : '✦'}</span>
+        <PresencePebble />
+        <span className="peek-body">
+          <span className="peek-name">{s.guideName}</span>
+          <span className="peek-preview">{preview}</span>
+        </span>
+        <span className="peek-action">{hasConversation ? s.continueChatting : s.chatWithGuide}</span>
       </button>
       {open && (
-        <section className="assistant-panel" aria-label={s.guideName} data-voice-logic={VOICE_LOGIC_VERSION}>
+        <section
+          ref={panelRef}
+          className="assistant-panel"
+          role="dialog"
+          aria-label={s.guideName}
+          data-voice-logic={VOICE_LOGIC_VERSION}
+        >
           <header className="assistant-panel-head">
-            <span className="assistant-panel-avatar" aria-hidden="true">✦</span>
+            <PresencePebble />
             <div className="assistant-panel-title">
-              <strong>{s.guideName}</strong>
+              <h2>{s.guideName}</h2>
               <span>{engine.locationLabel}</span>
             </div>
             <button
               className="tool-btn"
               onClick={engine.toggleSound}
               aria-pressed={engine.soundOn}
-              title={engine.soundOn ? s.soundOn : s.soundOff}
+              aria-label={engine.soundOn ? s.voiceOn : s.voiceOff}
             >
-              {engine.soundOn ? '🔊' : '🔇'}
+              <SoundLineIcon size={18} />
+              <span>{engine.soundOn ? s.voiceOn : s.voiceOff}</span>
             </button>
-            <button className="assistant-panel-close" onClick={() => setOpen(false)} aria-label={s.closeChat}>×</button>
+            <button ref={closeRef} className="assistant-panel-close" onClick={() => setOpen(false)} aria-label={s.closeChat}>
+              <CloseIcon size={20} />
+            </button>
           </header>
 
           <div className="assistant-panel-body">
-            <div className="voice-chat assistant-chat" aria-live="polite">
+            <div className="voice-chat assistant-chat" aria-label="Conversation with Care Guide">
               {session.messages.map((m) => (
                 <div key={m.id} className={m.from === 'guide' ? 'bubble bubble-guide' : 'bubble bubble-user'}>
-                  {m.from === 'guide' && <span className="bubble-avatar" aria-hidden="true">✦</span>}
+                  {m.from === 'guide' && (
+                    <div className="bubble-head">
+                      <PresencePebble size={28} />
+                      <span className="bubble-name">{s.guideName}</span>
+                    </div>
+                  )}
                   <p>{m.text}</p>
                 </div>
               ))}
               {engine.interim && (
-                <div className="bubble bubble-interim" aria-label="Hearing you now">
+                <div className="bubble bubble-interim" aria-live="off" aria-label={s.hearingNow}>
                   <p>“{engine.interim}…”</p>
                 </div>
               )}
               <div ref={chatEndRef} />
             </div>
+
+            {/* One visually hidden polite status announces ONLY completed
+                guide replies — the transcript itself carries no live region. */}
+            <div className="visually-hidden" aria-live="polite">{lastGuide?.text ?? ''}</div>
 
             {engine.micNote && (
               <p className="voice-note" role="status">{engine.micNote}</p>
@@ -117,30 +188,22 @@ export default function AssistantDock({ providers, state, navigate, lang, onLang
 
           <div className="assistant-panel-foot">
             <div className="assistant-mic-row">
-              <button
-                className={`mic-btn mic-btn-sm mic-${engine.mic}`}
-                onClick={engine.onMicTap}
-                aria-label={engine.mic === 'speaking' ? 'Stop speaking' : engine.mic === 'listening' ? 'Stop listening' : s.tapToTalk}
-                aria-pressed={engine.mic === 'listening'}
-              >
-                <span className="mic-icon" aria-hidden="true">{engine.mic === 'speaking' ? '🔊' : '🎙️'}</span>
-              </button>
-              <form
-                className="assistant-input-row"
-                onSubmit={(e) => { e.preventDefault(); const t = engine.input; engine.setInput(''); engine.handleUserText(t); }}
-              >
+              <div className="assistant-talk">
+                <TalkButton mic={engine.mic} s={s} onTap={engine.onMicTap} />
+              </div>
+              <div className="assistant-input-row">
                 <input
                   ref={engine.inputRef}
                   className="text-input voice-input"
                   value={engine.input}
                   onChange={(e) => engine.setInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submitInput(); } }}
                   placeholder={s.typePlaceholder}
                   aria-label={s.typePlaceholder}
                 />
-                <button className="btn btn-primary" type="submit" disabled={!engine.input.trim()}>{s.send}</button>
-              </form>
+                <button className="btn btn-primary" type="button" disabled={!engine.input.trim()} onClick={submitInput}>{s.send}</button>
+              </div>
             </div>
-            <p className="mic-status assistant-mic-status" aria-live="polite">{micLabel}</p>
             <div className="voice-chips assistant-quick-chips">
               {QUICK_CHIPS.slice(0, 3).map((chip) => (
                 <button key={chip.id} className="chip" onClick={() => engine.onChipTap(lang === 'es' ? chip.labelEs : chip.labelEn)}>

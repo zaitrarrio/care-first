@@ -36,7 +36,7 @@ try {
   }));
   execSync(`npx tsc -p ${join(outDir, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
   const voice = await import(join(outDir, 'voice.js'));
-  const { parseInput, guideReply, greetingFor, speakResultsIntro, speakOneResult, speakFollowup, resolveResultsSearch, resolveNextSearch } = voice;
+  const { parseInput, guideReply, greetingFor, speakResultsIntro, speakOneResult, speakFollowup, resolveResultsSearch, resolveNextSearch, QUICK_CHIPS, VOICE_LOGIC_VERSION } = voice;
 
   console.log('Intent parsing:');
   eq('primary care doctor -> primary-care', parseInput('I need a primary care doctor', 'en').search?.categoryId, 'primary-care');
@@ -168,6 +168,38 @@ try {
   check('unknown -> gentle clarification, no crash', /didn't quite catch/i.test(t6.speak));
   const t7 = guideReply(parseInput('help', 'en'), baseCtx, 'en');
   check('help -> lists what it can do', /primary care doctor/i.test(t7.speak));
+
+  console.log('Design overhaul (2026-12-05):');
+  // i18n.ts imports './voice' without an extension, which nodenext/ESM
+  // rejects (TS2835) — compile it as CommonJS like assistant.ts, in its
+  // own temp tree, and require it there.
+  const outDir5 = mkdtempSync(join(tmpdir(), 'i18n-smoke-'));
+  writeFileSync(join(outDir5, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { module: 'commonjs', target: 'es2022', skipLibCheck: true, strict: true, outDir: outDir5, rootDir: join(root, 'src/lib') },
+    files: [join(root, 'src/lib/i18n.ts')],
+  }));
+  execSync(`npx tsc -p ${join(outDir5, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
+  const i18n = require(join(outDir5, 'i18n.js'));
+  eq('logic version bumped to the design overhaul', VOICE_LOGIC_VERSION, '2026-12-05-design');
+  check('starter chips are first-person', QUICK_CHIPS.every((c) => c.labelEn.startsWith('I need ')));
+  eq('starter chip "I need a dentist" parses as dental', parseInput('I need a dentist', 'en').search?.categoryId, 'dental');
+  eq('starter chip "I need a doctor for a check-up" parses as primary care', parseInput('I need a doctor for a check-up', 'en').search?.categoryId, 'primary-care');
+  eq('starter chip "I need urgent care" parses as urgent care', parseInput('I need urgent care', 'en').search?.categoryId, 'urgent-care');
+  const stopTurn = guideReply(parseInput('stop', 'en'), { ...baseCtx, step: 'results' }, 'en');
+  check('stop reply says Talk out loud, not microphone', /Talk out loud/.test(stopTurn.speak) && !/microphone/i.test(stopTurn.speak));
+  const enStrings = i18n.STRINGS.en;
+  const esStrings = i18n.STRINGS.es;
+  eq('talk button label is Talk out loud', enStrings.talkOutLoud, 'Talk out loud');
+  eq('listening label states the stop action', enStrings.talkListening, 'Listening — tap to stop');
+  check('voice error says Talk out loud, not microphone', /Talk out loud/.test(enStrings.voiceError) && !/microphone/i.test(enStrings.voiceError));
+  check('microphone survives only in the permission copy', /microphone/i.test(enStrings.micDenied) && !/microphone/i.test(esStrings.voiceError));
+  check('type placeholder never mentions the mic', !/mic/i.test(enStrings.typePlaceholder));
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2726}\u{2B50}]/u;
+  const allUiText = [...Object.values(enStrings), ...Object.values(esStrings)]
+    .flatMap((v) => (typeof v === 'string' ? [v] : []));
+  check('no emoji or dingbats in any UI string', allUiText.every((v) => !emojiRe.test(v)));
+  check('scope footnote keeps the honest data anchors', /5,641/.test(enStrings.scopeFootnote) && /2026-09-22/.test(enStrings.scopeFootnote) && /guest/i.test(enStrings.scopeFootnote));
+  rmSync(outDir5, { recursive: true, force: true });
 
   console.log('Spoken results:');
   check('greeting morning', greetingFor(9, 'en').speak.startsWith('Good morning'));

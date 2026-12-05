@@ -1,20 +1,25 @@
 // UI strings for the voice-first guide, English + Spanish. Provider data
 // (names, specialties, addresses) is never translated — it stays as published.
+// The word "microphone" appears ONLY in micDenied (permission copy); every
+// other voice reference says "Talk out loud".
 import type { Lang } from './voice';
 
 export interface UiStrings {
-  tapToTalk: string;
-  listening: string;
-  thinking: string;
-  speaking: string;
-  connecting: string;
+  talkOutLoud: string;
+  talkListening: string;
+  talkSpeaking: string;
+  talkConnecting: string;
+  listeningStatus: string;
+  speakingStatus: string;
+  idleStatus: string;
+  connectingStatus: string;
+  hearingNow: string;
   voiceNeedsSetup: string;
   voiceError: string;
-  tapMicHint: string;
   typePlaceholder: string;
   send: string;
-  soundOn: string;
-  soundOff: string;
+  voiceOn: string;
+  voiceOff: string;
   language: string;
   browseFull: string;
   startOver: string;
@@ -25,6 +30,8 @@ export interface UiStrings {
   nearer: string;
   farther: string;
   acceptingOnly: string;
+  femaleDoctor: string;
+  maleDoctor: string;
   resultsCount: (total: number) => string;
   showing: (from: number, to: number, total: number) => string;
   noMicSupport: string;
@@ -40,36 +47,50 @@ export interface UiStrings {
   milesAway: (d: number) => string;
   backToGuide: string;
   guideName: string;
-  guideRole: string;
+  hereToHelp: string;
+  taskHeading: string;
   askGuide: string;
   closeChat: string;
   seeAllResults: string;
+  emptyTitle: string;
+  emptyBody: string;
+  lookFarther: string;
+  trySomethingElse: string;
+  chatWithGuide: string;
+  continueChatting: string;
+  scopeFootnote: string;
+  yourPrimaryCare: string;
 }
 
 export const STRINGS: Record<Lang, UiStrings> = {
   en: {
-    tapToTalk: 'Tap to talk',
-    listening: 'Listening…',
-    thinking: 'Thinking…',
-    speaking: 'Care Guide is speaking…',
-    connecting: 'Connecting…',
+    talkOutLoud: 'Talk out loud',
+    talkListening: 'Listening — tap to stop',
+    talkSpeaking: 'Speaking — tap to stop',
+    talkConnecting: 'Connecting…',
+    listeningStatus: 'I’m listening — speak now',
+    speakingStatus: 'I’m reading the results out for you',
+    idleStatus: 'Talk out loud, or type below — either works',
+    connectingStatus: 'Connecting…',
+    hearingNow: 'Hearing you now',
     voiceNeedsSetup: 'Voice isn\'t set up yet — the guide can\'t listen right now, but you can still type or tap and everything works the same way.',
-    voiceError: 'The voice connection dropped. You can still type or tap — or tap the microphone to try again.',
-    tapMicHint: 'Tap the microphone and tell me what you need — or type below.',
-    typePlaceholder: 'Type here, or tap the mic to talk…',
+    voiceError: 'The voice connection dropped. You can still type or tap — or tap Talk out loud to try again.',
+    typePlaceholder: 'Message Care Guide',
     send: 'Send',
-    soundOn: 'Voice replies on',
-    soundOff: 'Voice replies off',
+    voiceOn: 'Voice on',
+    voiceOff: 'Voice off',
     language: 'Language',
     browseFull: 'Browse the full directory',
     startOver: 'Start over',
     help: 'Help',
-    nextResults: 'Next results',
-    callFirst: 'Call the first one',
-    directionsFirst: 'Directions to the first',
-    nearer: 'Nearer',
-    farther: 'Farther',
+    nextResults: 'Show me a few more',
+    callFirst: 'Call the closest one',
+    directionsFirst: 'How do I get there?',
+    nearer: 'A little closer to home',
+    farther: 'I’m happy to go farther',
     acceptingOnly: 'Accepting new patients',
+    femaleDoctor: 'I’d prefer a female doctor',
+    maleDoctor: 'I’d prefer a male doctor',
     resultsCount: (total) => `${total.toLocaleString('en-US')} ${total === 1 ? 'provider' : 'providers'} found`,
     showing: (from, to, total) => `Showing ${from}–${to} of ${total}`,
     noMicSupport: 'This browser can\'t listen, but you can still type or tap — everything works the same way.',
@@ -85,34 +106,48 @@ export const STRINGS: Record<Lang, UiStrings> = {
     milesAway: (d) => `${d.toFixed(1)} mi away`,
     backToGuide: 'Back to Care Guide',
     guideName: 'Care Guide',
-    guideRole: 'Your friendly guide to finding care',
+    hereToHelp: 'Here to help',
+    taskHeading: 'Find care near you — tell me what you need',
     askGuide: 'Ask Care Guide',
     closeChat: 'Close chat',
     seeAllResults: 'See all in the directory',
+    emptyTitle: 'Nothing turned up nearby',
+    emptyBody: 'Try searching farther out, or tell me a different kind of care.',
+    lookFarther: 'Look farther out',
+    trySomethingElse: 'Try something else',
+    chatWithGuide: 'Chat with Care Guide',
+    continueChatting: 'Continue chatting with Care Guide',
+    scopeFootnote: 'I can see individual-market plan data for Howard County and nearby — 5,641 providers in 18 ZIP codes, last updated 2026-09-22. As a guest, I can\'t check whether someone is in-network for your plan.',
+    yourPrimaryCare: 'Your primary care doctor',
   },
   es: {
-    tapToTalk: 'Toca para hablar',
-    listening: 'Escuchando…',
-    thinking: 'Pensando…',
-    speaking: 'Tu guía está hablando…',
-    connecting: 'Conectando…',
+    talkOutLoud: 'Hablar en voz alta',
+    talkListening: 'Escuchando — toca para parar',
+    talkSpeaking: 'Hablando — toca para parar',
+    talkConnecting: 'Conectando…',
+    listeningStatus: 'Te escucho — habla ahora',
+    speakingStatus: 'Te leo los resultados en voz alta',
+    idleStatus: 'Habla en voz alta o escribe abajo — como prefieras',
+    connectingStatus: 'Conectando…',
+    hearingNow: 'Te escucho',
     voiceNeedsSetup: 'La voz aún no está configurada — la guía no puede escucharte ahora, pero puedes escribir o tocar y todo funciona igual.',
-    voiceError: 'Se perdió la conexión de voz. Puedes escribir o tocar — o tocar el micrófono para intentarlo de nuevo.',
-    tapMicHint: 'Toca el micrófono y dime lo que necesitas — o escribe abajo.',
-    typePlaceholder: 'Escribe aquí, o toca el micrófono para hablar…',
+    voiceError: 'Se perdió la conexión de voz. Puedes escribir o tocar — o tocar Hablar en voz alta para intentarlo de nuevo.',
+    typePlaceholder: 'Escribe a tu guía',
     send: 'Enviar',
-    soundOn: 'Respuestas de voz activadas',
-    soundOff: 'Respuestas de voz desactivadas',
+    voiceOn: 'Voz activada',
+    voiceOff: 'Voz desactivada',
     language: 'Idioma',
     browseFull: 'Ver el directorio completo',
     startOver: 'Empezar de nuevo',
     help: 'Ayuda',
-    nextResults: 'Más resultados',
-    callFirst: 'Llamar al primero',
-    directionsFirst: 'Indicaciones al primero',
-    nearer: 'Más cerca',
-    farther: 'Más lejos',
+    nextResults: 'Muéstrame algunos más',
+    callFirst: 'Llama al más cercano',
+    directionsFirst: '¿Cómo llego?',
+    nearer: 'Un poco más cerca de casa',
+    farther: 'Puedo ir más lejos',
     acceptingOnly: 'Acepta pacientes nuevos',
+    femaleDoctor: 'Prefiero una doctora',
+    maleDoctor: 'Prefiero un doctor',
     resultsCount: (total) => `${total.toLocaleString('es-US')} ${total === 1 ? 'proveedor' : 'proveedores'} encontrados`,
     showing: (from, to, total) => `Mostrando ${from}–${to} de ${total}`,
     noMicSupport: 'Este navegador no puede escuchar, pero puedes escribir o tocar — todo funciona igual.',
@@ -128,10 +163,19 @@ export const STRINGS: Record<Lang, UiStrings> = {
     milesAway: (d) => `a ${d.toFixed(1)} mi`,
     backToGuide: 'Volver a tu guía',
     guideName: 'Guía de cuidado',
-    guideRole: 'Tu guía amable para encontrar atención',
+    hereToHelp: 'Aquí para ayudarte',
+    taskHeading: 'Encuentra atención cerca de ti — dime qué necesitas',
     askGuide: 'Pregunta a tu guía',
     closeChat: 'Cerrar chat',
     seeAllResults: 'Ver todos en el directorio',
+    emptyTitle: 'No encontré nada por aquí',
+    emptyBody: 'Prueba buscar más lejos, o dime otro tipo de atención.',
+    lookFarther: 'Buscar más lejos',
+    trySomethingElse: 'Probar otra cosa',
+    chatWithGuide: 'Chatea con tu guía',
+    continueChatting: 'Seguir chateando con tu guía',
+    scopeFootnote: 'Puedo ver los datos del plan individual para el condado de Howard y alrededores — 5,641 proveedores en 18 códigos postales, actualizados el 2026-09-22. Como invitado, no puedo verificar si alguien está dentro de la red de tu plan.',
+    yourPrimaryCare: 'Tu médico de cabecera',
   },
 };
 

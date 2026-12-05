@@ -10,6 +10,7 @@ import Header from './components/Header';
 import Footer from './components/Footer';
 import VoiceGuide from './components/VoiceGuide';
 import AssistantDock from './components/AssistantDock';
+import { ChevronIcon, CloseIcon } from './components/icons';
 
 // 'voice' is the default landing: the voice-first Care Guide. 'landing' is
 // kept for the classic Find Care intro page (?view=landing); 'home' is the
@@ -98,6 +99,18 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  // Keep the document language in step with the guide language.
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  // On view change, move focus to the view's h1 so keyboard and screen
+  // reader users land on the new view's heading.
+  useEffect(() => {
+    const h1 = document.querySelector('main h1') as HTMLElement | null;
+    h1?.focus();
+  }, [state.view]);
+
   function navigate(patch: Partial<AppState>, replace = false) {
     const next = { ...state, ...patch };
     const url = toUrl(next);
@@ -117,6 +130,7 @@ export default function App() {
 
   return (
     <div className="app">
+      <a className="skip-link" href="#main">Skip to main content</a>
       {state.view !== 'landing' && (
         <Header
           onHome={() => navigate({ view: 'voice' })}
@@ -129,14 +143,14 @@ export default function App() {
       {['home', 'results', 'profile'].includes(state.view) && (
         <div className="back-to-guide-bar">
           <button className="back-link" onClick={() => navigate({ view: 'voice' })}>
-            ← {lang === 'es' ? 'Volver a tu guía' : 'Back to Care Guide'}
+            <ChevronIcon direction="left" size={18} /> {lang === 'es' ? 'Volver a tu guía' : 'Back to Care Guide'}
           </button>
         </div>
       )}
       {notice && (
         <div className="notice-bar" role="status">
           <span>{notice}</span>
-          <button className="notice-close" onClick={() => setNotice(null)} aria-label="Dismiss">×</button>
+          <button className="notice-close" onClick={() => setNotice(null)} aria-label="Dismiss"><CloseIcon size={20} /></button>
         </div>
       )}
       {loadError && state.view !== 'landing' && (

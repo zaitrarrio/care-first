@@ -185,7 +185,7 @@ const LANGUAGES: { re: RegExp; language: string }[] = [
 
 /** Voice-flow logic version — rendered as a data attribute on the guide so
  * a deployed bundle can be checked for this fix set. */
-export const VOICE_LOGIC_VERSION = '2026-12-04-gemini-live';
+export const VOICE_LOGIC_VERSION = '2026-12-05-design';
 
 /** Merge a guide turn's search into the pending/active search. A turn with
  * no search of its own (e.g. a bare "yes" at confirmLocation) still yields
@@ -462,7 +462,7 @@ export function guideReply(intent: Intent, ctx: FlowContext, lang: Lang): GuideT
       return { step: ctx.step, speak: ctx.lastSpoken || greetingFor(new Date().getHours(), lang).speak, text: ctx.lastSpoken || '', isRepeat: true };
     }
     if (intent.command === 'stop') {
-      return { step: ctx.step, speak: t(lang, 'Okay, I\'ll be quiet. Tap the microphone whenever you\'re ready.', 'Está bien, me callo. Toca el micrófono cuando estés listo.'), text: t(lang, 'Okay, I\'ll be quiet. Tap the microphone whenever you\'re ready.', 'Está bien, me callo. Toca el micrófono cuando estés listo.') };
+      return { step: ctx.step, speak: t(lang, 'Okay, I\'ll be quiet. Tap Talk out loud whenever you\'re ready.', 'Está bien, me callo. Toca Hablar en voz alta cuando estés listo.'), text: t(lang, 'Okay, I\'ll be quiet. Tap Talk out loud whenever you\'re ready.', 'Está bien, me callo. Toca Hablar en voz alta cuando estés listo.') };
     }
   }
 
@@ -660,10 +660,10 @@ export function speakFollowup(total: number, shown: number, lang: Lang): string 
 // itemLabel, when set, targets one item inside a modal category (e.g. the
 // Behavioral/Mental Health item inside Medical Specialties).
 export const QUICK_CHIPS: { id: string; categoryId: string; itemLabel?: string; labelEn: string; labelEs: string }[] = [
-  { id: 'primary-care', categoryId: 'primary-care', labelEn: 'Primary care', labelEs: 'Médico de cabecera' },
-  { id: 'dentist', categoryId: 'dental', labelEn: 'Dentist', labelEs: 'Dentista' },
-  { id: 'urgent-care', categoryId: 'urgent-care', labelEn: 'Urgent care', labelEs: 'Urgencias' },
-  { id: 'behavioral', categoryId: 'medical-specialties', itemLabel: 'Behavioral/Mental Health', labelEn: 'Therapist / counselor', labelEs: 'Terapeuta' },
-  { id: 'vision', categoryId: 'vision', labelEn: 'Eye care', labelEs: 'Cuidado de la vista' },
-  { id: 'pharmacy', categoryId: 'retail-pharmacy', labelEn: 'Pharmacy', labelEs: 'Farmacia' },
+  { id: 'primary-care', categoryId: 'primary-care', labelEn: 'I need a doctor for a check-up', labelEs: 'Necesito un médico para un chequeo' },
+  { id: 'dentist', categoryId: 'dental', labelEn: 'I need a dentist', labelEs: 'Necesito un dentista' },
+  { id: 'urgent-care', categoryId: 'urgent-care', labelEn: 'I need urgent care', labelEs: 'Necesito atención urgente' },
+  { id: 'behavioral', categoryId: 'medical-specialties', itemLabel: 'Behavioral/Mental Health', labelEn: 'I need a therapist', labelEs: 'Necesito un terapeuta' },
+  { id: 'vision', categoryId: 'vision', labelEn: 'I need eye care', labelEs: 'Necesito cuidado de la vista' },
+  { id: 'pharmacy', categoryId: 'retail-pharmacy', labelEn: 'I need a pharmacy', labelEs: 'Necesito una farmacia' },
 ];

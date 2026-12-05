@@ -6,6 +6,7 @@ import {
 } from '../lib/data';
 import type { AppState, Navigate } from '../App';
 import { titleCase, displayName, formatCount } from '../lib/format';
+import { ChevronIcon } from './icons';
 import ProviderCard from './ProviderCard';
 import MapView from './MapView';
 
@@ -77,7 +78,7 @@ export default function Results({ providers, state, navigate, onLogin }: Results
 
   function downloadCsv() {
     if (results.length >= 1000) return;
-    const header = 'Name,NPI,Type,Specialty,Address,City,State,ZIP,Phone,Accepting New Patients,Distance (mi)\n';
+    const header = 'Name,NPI,Type,Specialty,Address,City,State,ZIP,Phone,Accepting new patients,Distance (mi)\n';
     const rows = results.map(({ provider, distance, nearest }) => {
       const esc = (v: string) => '"' + (v || '').replace(/"/g, '""') + '"';
       return [
@@ -99,24 +100,24 @@ export default function Results({ providers, state, navigate, onLogin }: Results
   const sortLabel = { best: 'Best Match', distance: 'Distance', az: 'A-Z', za: 'Z-A' }[state.sort];
 
   return (
-    <main className="results-page">
+    <main className="results-page" id="main">
       <div className="results-top">
-        <button className="back-link" onClick={() => navigate({ view: 'home' })}>‹ Home</button>
-        <h1>{heading} Near {locLabel}</h1>
+        <button className="back-link" onClick={() => navigate({ view: 'home' })}><ChevronIcon direction="left" size={18} /> Home</button>
+        <h1 tabIndex={-1}>{heading} near {locLabel}</h1>
         <p className="guest-line">
-          Select a network or <button className="inline-link" onClick={onLogin}>Log In</button> to See In-Network Providers
+          Select a network or <button className="inline-link" onClick={onLogin}>Log in</button> to see in-network providers
         </p>
         <div className="results-actions">
-          <button className="btn btn-outline" onClick={share}>{copied ? 'Link Copied!' : 'Share Search Results'}</button>
+          <button className="btn btn-outline" onClick={share}>{copied ? 'Link copied!' : 'Share search results'}</button>
           <div className="view-toggle">
-            <button className={state.searchView === 'list' ? 'active' : ''} onClick={() => navigate({ searchView: 'list' })}>List View</button>
-            <button className={state.searchView === 'map' ? 'active' : ''} onClick={() => navigate({ searchView: 'map' })}>Map View</button>
+            <button className={state.searchView === 'list' ? 'active' : ''} aria-pressed={state.searchView === 'list'} onClick={() => navigate({ searchView: 'list' })}>List view</button>
+            <button className={state.searchView === 'map' ? 'active' : ''} aria-pressed={state.searchView === 'map'} onClick={() => navigate({ searchView: 'map' })}>Map view</button>
           </div>
         </div>
       </div>
 
       <div className="count-line">
-        <strong>{formatCount(results.length)} Providers Found</strong>
+        <strong>{formatCount(results.length)} Providers found</strong>
         <span className="count-sub">
           {results.length === 0 ? '0 providers' : `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, results.length)} of ${formatCount(results.length)} providers`}
         </span>
@@ -130,10 +131,10 @@ export default function Results({ providers, state, navigate, onLogin }: Results
 
       <div className="quick-filters">
         <button className="qf-btn" onClick={() => setPanelOpen(!panelOpen)}>
-          All Filters {activeFilterCount > 0 && `(${activeFilterCount})`}
+          All filters {activeFilterCount > 0 && `(${activeFilterCount})`}
         </button>
         <div className="dropdown-wrap">
-          <button className="qf-btn" onClick={() => setSortOpen(!sortOpen)}>Sort By: {sortLabel} ▾</button>
+          <button className="qf-btn" onClick={() => setSortOpen(!sortOpen)}>Sort by: {sortLabel} <ChevronIcon size={18} /></button>
           {sortOpen && (
             <div className="dropdown-list">
               {(['best', 'distance', 'az', 'za'] as const).map((s) => (
@@ -146,27 +147,27 @@ export default function Results({ providers, state, navigate, onLogin }: Results
         </div>
         <div className="dropdown-wrap">
           <button className="qf-btn" onClick={() => setDistOpen(!distOpen)}>
-            Distance: {state.radius === null ? 'Any Distance' : `${state.radius} Miles`} ▾
+            Distance: {state.radius === null ? 'Any distance' : `${state.radius} miles`} <ChevronIcon size={18} />
           </button>
           {distOpen && (
             <div className="dropdown-list">
               {DISTANCES.map((d) => (
-                <button key={d} className="dd-item" onClick={() => { navigate({ radius: d, page: 1 }); setDistOpen(false); }}>{d} Miles</button>
+                <button key={d} className="dd-item" onClick={() => { navigate({ radius: d, page: 1 }); setDistOpen(false); }}>{d} miles</button>
               ))}
-              <button className="dd-item" onClick={() => { navigate({ radius: null, page: 1 }); setDistOpen(false); }}>Any Distance</button>
+              <button className="dd-item" onClick={() => { navigate({ radius: null, page: 1 }); setDistOpen(false); }}>Any distance</button>
             </div>
           )}
         </div>
         <div className="dropdown-wrap">
           <button className="qf-btn" onClick={() => setFilters({ ...filters, peopleOrPlaces: filters.peopleOrPlaces === 'all' ? 'people' : filters.peopleOrPlaces === 'people' ? 'places' : 'all' })}>
-            People or Places: {filters.peopleOrPlaces === 'all' ? 'All' : filters.peopleOrPlaces === 'people' ? 'People' : 'Places'}
+            People or places: {filters.peopleOrPlaces === 'all' ? 'All' : filters.peopleOrPlaces === 'people' ? 'People' : 'Places'}
           </button>
         </div>
-        <button className={filters.accepting ? 'qf-btn active' : 'qf-btn'} onClick={() => setFilters({ ...filters, accepting: !filters.accepting })}>
-          Accepting New Patients
+        <button className={filters.accepting ? 'qf-btn active' : 'qf-btn'} aria-pressed={filters.accepting} onClick={() => setFilters({ ...filters, accepting: !filters.accepting })}>
+          Accepting new patients
         </button>
-        <button className={filters.pcpOnly ? 'qf-btn active' : 'qf-btn'} onClick={() => setFilters({ ...filters, pcpOnly: !filters.pcpOnly })}>
-          Primary Care Provider
+        <button className={filters.pcpOnly ? 'qf-btn active' : 'qf-btn'} aria-pressed={filters.pcpOnly} onClick={() => setFilters({ ...filters, pcpOnly: !filters.pcpOnly })}>
+          Primary care provider
         </button>
         <select className="qf-select" value={filters.gender} onChange={(e) => setFilters({ ...filters, gender: e.target.value as '' | 'Female' | 'Male' })} aria-label="Provider Gender">
           <option value="">Provider Gender</option>
@@ -190,7 +191,7 @@ export default function Results({ providers, state, navigate, onLogin }: Results
               <label><input type="radio" name="pop" checked={filters.peopleOrPlaces === 'all'} onChange={() => setFilters({ ...filters, peopleOrPlaces: 'all' })} /> All</label>
             </fieldset>
             <fieldset>
-              <legend>Accepting New Patients</legend>
+              <legend>Accepting new patients</legend>
               <label><input type="checkbox" checked={filters.accepting} onChange={(e) => setFilters({ ...filters, accepting: e.target.checked })} /> Accepting new patients</label>
             </fieldset>
             <fieldset>
@@ -206,7 +207,7 @@ export default function Results({ providers, state, navigate, onLogin }: Results
               <label><input type="radio" name="g" checked={filters.gender === ''} onChange={() => setFilters({ ...filters, gender: '' })} /> Any</label>
             </fieldset>
             <fieldset>
-              <legend>Primary Care Provider</legend>
+              <legend>Primary care provider</legend>
               <label><input type="checkbox" checked={filters.pcpOnly} onChange={(e) => setFilters({ ...filters, pcpOnly: e.target.checked })} /> Primary care providers only</label>
             </fieldset>
             <fieldset>
@@ -245,11 +246,11 @@ export default function Results({ providers, state, navigate, onLogin }: Results
             </fieldset>
             <fieldset>
               <legend>Provider Name</legend>
-              <input className="text-input" value={filters.providerName} placeholder="Provider name" onChange={(e) => setFilters({ ...filters, providerName: e.target.value })} />
+              <input className="text-input" value={filters.providerName} placeholder="Provider name" aria-label="Provider name" onChange={(e) => setFilters({ ...filters, providerName: e.target.value })} />
             </fieldset>
             <fieldset>
               <legend>Location Name</legend>
-              <input className="text-input" value={filters.locationName} placeholder="Facility or location name" onChange={(e) => setFilters({ ...filters, locationName: e.target.value })} />
+              <input className="text-input" value={filters.locationName} placeholder="Facility or location name" aria-label="Facility or location name" onChange={(e) => setFilters({ ...filters, locationName: e.target.value })} />
             </fieldset>
             <fieldset>
               <legend>Board Certification</legend>
@@ -316,15 +317,15 @@ export default function Results({ providers, state, navigate, onLogin }: Results
           )}
           {results.length > 0 && (
             <div className="pagination">
-              <button disabled={page <= 1} onClick={() => navigate({ page: page - 1 })}>‹ Previous</button>
+              <button disabled={page <= 1} onClick={() => navigate({ page: page - 1 })}><ChevronIcon direction="left" size={18} /> Previous</button>
               <label>Page
                 <select value={page} onChange={(e) => navigate({ page: Number(e.target.value) })}>
                   {Array.from({ length: totalPages }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
                 </select>
                 of {totalPages}
               </label>
-              <button disabled={page >= totalPages} onClick={() => navigate({ page: page + 1 })}>Next ›</button>
-              <button className="back-top" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Back to Top ↑</button>
+              <button disabled={page >= totalPages} onClick={() => navigate({ page: page + 1 })}>Next <ChevronIcon direction="right" size={18} /></button>
+              <button className="back-top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}>Back to top <ChevronIcon direction="up" size={18} /></button>
             </div>
           )}
         </>

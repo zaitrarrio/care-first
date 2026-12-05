@@ -1,6 +1,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import '@fontsource-variable/fraunces/full.css';
+import '@fontsource-variable/source-sans-3';
 import './index.css';
 import 'leaflet/dist/leaflet.css';
 

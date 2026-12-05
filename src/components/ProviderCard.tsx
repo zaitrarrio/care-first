@@ -1,6 +1,7 @@
 import type { Location, Provider } from '../lib/data';
 import { ENRICHMENTS, isPCP, isVirtual, primarySpecialty } from '../lib/data';
-import { titleCase, displayName, initials, telHref, directionsUrl } from '../lib/format';
+import { titleCase, displayName, telHref, directionsUrl } from '../lib/format';
+import { BuildingIcon, PersonIcon, StarIcon } from './icons';
 
 interface CardProps {
   provider: Provider;
@@ -16,7 +17,9 @@ export default function ProviderCard({ provider, distance, nearest, onOpen }: Ca
   const addr = `${titleCase(nearest.address)}${nearest.address2 ? ' ' + titleCase(nearest.address2) : ''}, ${titleCase(nearest.city)}, ${nearest.state} ${nearest.zip}`;
   return (
     <li className="provider-card">
-      <div className="pc-photo" aria-hidden="true">{initials(name)}</div>
+      <div className="pc-mark" aria-hidden="true">
+        {provider.type === 'INDIVIDUAL' ? <PersonIcon size={20} /> : <BuildingIcon size={20} />}
+      </div>
       <div className="pc-body">
         <button className="pc-name" onClick={onOpen}>{name}</button>
         <div className="pc-badges">
@@ -26,8 +29,9 @@ export default function ProviderCard({ provider, distance, nearest, onOpen }: Ca
         <div className="pc-rating">Be the First to Review</div>
         <div className="pc-specialty">Specialty: {specialty || 'Not Available'}</div>
         {enrichment?.rating && (
-          <div className="pc-rating-real">
-            ★ {enrichment.rating.average.toFixed(1)} · {enrichment.rating.count} Rating · {enrichment.rating.recommendPercent}% Recommend
+          <div className="pc-rating-real" aria-label={`Rated ${enrichment.rating.average.toFixed(1)} out of 5 from ${enrichment.rating.count} ${enrichment.rating.count === 1 ? 'rating' : 'ratings'}`}>
+            <StarIcon size={18} />
+            <span>{enrichment.rating.average.toFixed(1)} · {enrichment.rating.count} {enrichment.rating.count === 1 ? 'rating' : 'ratings'} · {enrichment.rating.recommendPercent}% recommend</span>
             <span className="provenance"> (live capture Dec 4, 2026)</span>
           </div>
         )}

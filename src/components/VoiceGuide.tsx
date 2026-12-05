@@ -5,16 +5,29 @@
 // Everything the voice can do is also tappable/typable, so a browser
 // without voice support still works fully.
 //
+// First paint on a phone, in order: slim top bar (presence + language +
+// voice toggle), the opening guide bubble (the single seeded greeting),
+// a quiet context line with the location, starter chips in first-person
+// voice, then the conversation and the composer at the end of the
+// transcript — plus a collapsed 48px bar pinned to the bottom that
+// expands into the full composer on focus/tap.
+//
 // The conversation logic lives in useAssistantEngine (shared with the
 // floating AssistantDock on the directory views); this file is the
 // full-page presentation. The conversation itself survives navigation
 // because it lives in the session store, not in this component.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { QUICK_CHIPS, VOICE_LOGIC_VERSION } from '../lib/voice';
 import type { Lang } from '../lib/voice';
 import { useAssistantEngine } from '../lib/useAssistantEngine';
 import AssistantResultCard from './AssistantResultCard';
+import TalkButton, { PresencePebble, talkStatusLine } from './TalkButton';
+import { SoundLineIcon } from './icons';
 import type { AppState, Navigate } from '../App';
+
+function reducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 export default function VoiceGuide({ providers, state, navigate, lang, onLangChange }: {
   providers: Parameters<typeof useAssistantEngine>[0]['providers'];
@@ -26,40 +39,107 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
   const engine = useAssistantEngine({ providers, state, navigate, lang, onLangChange });
   const { session, s } = engine;
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
 
-  // Keep the latest message in view.
+  // Keep the latest message in view — on completed messages only, never
+  // on interim transcript updates, and never smooth-scrolling when the
+  // visitor asked for reduced motion.
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [session.messages, engine.interim]);
+    chatEndRef.current?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+  }, [session.messages]);
 
-  const hour = new Date().getHours();
-  const greetingWord = lang === 'es'
-    ? hour < 12 ? 'Buenos días' : hour < 17 ? 'Buenas tardes' : 'Buenas noches'
-    : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  // Lift the composer above the on-screen keyboard: the visual viewport
+  // shrinks when the keyboard opens, and the sticky composer follows it.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => {
+      setKeyboardOffset(composerOpen ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0);
+    };
+    vv.addEventListener('resize', onResize);
+    onResize();
+    return () => vv.removeEventListener('resize', onResize);
+  }, [composerOpen]);
 
-  const micLabel = engine.mic === 'listening' ? s.listening : engine.mic === 'thinking' ? s.thinking : engine.mic === 'speaking' ? s.speaking : engine.mic === 'connecting' ? s.connecting : s.tapToTalk;
+  useEffect(() => {
+    if (composerOpen) engine.inputRef.current?.focus();
+  }, [composerOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const shownResults = session.results?.slice(0, session.shown) ?? [];
+  const hasUserMessage = session.messages.some((m) => m.from === 'user');
+  const firstMessage = session.messages[0];
+  const restMessages = session.messages.slice(1);
+  const lastGuide = [...session.messages].reverse().find((m) => m.from === 'guide');
+
+  function renderBubble(m: { id: number; from: 'guide' | 'user'; text: string }) {
+    if (m.from === 'guide') {
+      return (
+        <div key={m.id} className="bubble bubble-guide">
+          <div className="bubble-head">
+            <PresencePebble size={28} />
+            <span className="bubble-name">{s.guideName}</span>
+          </div>
+          <p>{m.text}</p>
+        </div>
+      );
+    }
+    return (
+      <div key={m.id} className="bubble bubble-user">
+        <p>{m.text}</p>
+      </div>
+    );
+  }
+
+  function submitInput() {
+    const t = engine.input;
+    engine.setInput('');
+    engine.handleUserText(t);
+  }
+
+  const composer = composerOpen ? (
+    <div className="composer-full">
+      <div className="composer-row">
+        <input
+          ref={engine.inputRef}
+          className="text-input voice-input"
+          value={engine.input}
+          onChange={(e) => engine.setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submitInput(); } }}
+          placeholder={s.typePlaceholder}
+          aria-label={s.typePlaceholder}
+        />
+        <button className="btn btn-primary" type="button" disabled={!engine.input.trim()} onClick={submitInput}>{s.send}</button>
+        <div className="composer-talk">
+          <TalkButton mic={engine.mic} s={s} onTap={engine.onMicTap} />
+        </div>
+      </div>
+      <p className="talk-status" aria-live="polite">{talkStatusLine(engine.mic, s)}</p>
+    </div>
+  ) : (
+    <button
+      type="button"
+      className="composer-collapsed"
+      onClick={() => setComposerOpen(true)}
+      aria-label={s.typePlaceholder}
+    >
+      {s.typePlaceholder}
+    </button>
+  );
 
   return (
-    <main className="voice-page" data-voice-logic={VOICE_LOGIC_VERSION}>
+    <main className="voice-page" id="main" data-voice-logic={VOICE_LOGIC_VERSION}>
       <div className="voice-col">
-        {/* Guide header */}
-        <section className="voice-hero" aria-label={s.guideName}>
-          <div className="voice-avatar" aria-hidden="true">
-            <svg viewBox="0 0 64 64" width="56" height="56" role="img" aria-label="Care Guide avatar">
-              <circle cx="32" cy="32" r="30" fill="#dbeafe" />
-              <circle cx="32" cy="32" r="30" fill="none" stroke="#7fb3e8" strokeWidth="2" />
-              <circle cx="24" cy="28" r="3.5" fill="#1b3a5c" />
-              <circle cx="40" cy="28" r="3.5" fill="#1b3a5c" />
-              <path d="M22 38 Q32 47 42 38" fill="none" stroke="#1b3a5c" strokeWidth="3" strokeLinecap="round" />
-              <path d="M14 22 Q20 12 32 12 Q44 12 50 22" fill="none" stroke="#7fb3e8" strokeWidth="3" strokeLinecap="round" />
-            </svg>
-          </div>
-          <div className="voice-hero-text">
-            <h1>{s.guideName}</h1>
-            <p>{greetingWord} — {s.guideRole}</p>
-          </div>
-          <div className="voice-tools">
+        <h1 className="visually-hidden" tabIndex={-1}>{s.taskHeading}</h1>
+
+        {/* Slim top bar: presence, language, voice toggle. */}
+        <div className="guide-topbar">
+          <span className="presence">
+            <PresencePebble />
+            <span className="presence-label">{s.guideName}</span>
+          </span>
+          <span className="presence-line">{s.hereToHelp}</span>
+          <div className="guide-tools">
             <div className="lang-toggle" role="group" aria-label={s.language}>
               <button className={lang === 'en' ? 'lang-btn active' : 'lang-btn'} onClick={() => onLangChange('en')} aria-pressed={lang === 'en'}>English</button>
               <button className={lang === 'es' ? 'lang-btn active' : 'lang-btn'} onClick={() => onLangChange('es')} aria-pressed={lang === 'es'}>Español</button>
@@ -68,96 +148,69 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
               className="tool-btn"
               onClick={engine.toggleSound}
               aria-pressed={engine.soundOn}
-              title={engine.soundOn ? s.soundOn : s.soundOff}
+              aria-label={engine.soundOn ? s.voiceOn : s.voiceOff}
             >
-              {engine.soundOn ? '🔊' : '🔇'} <span>{engine.soundOn ? s.soundOn : s.soundOff}</span>
+              <SoundLineIcon size={18} />
+              <span>{engine.soundOn ? s.voiceOn : s.voiceOff}</span>
             </button>
           </div>
-        </section>
+        </div>
 
-        {/* Location */}
-        <section className="voice-location" aria-label={s.yourLocation}>
-          <span>{s.yourLocation}: <strong>{engine.locationLabel}</strong></span>
-          <button className="inline-link" onClick={() => engine.setZipOpen(!engine.zipOpen)}>{s.changeLocation}</button>
-          {engine.zipOpen && (
-            <span className="zip-inline">
-              <input
-                className="text-input zip-input"
-                inputMode="numeric"
-                maxLength={5}
-                placeholder="21044"
-                value={engine.zipDraft}
-                onChange={(e) => engine.setZipDraft(e.target.value.replace(/\D/g, ''))}
-                onKeyDown={(e) => { if (e.key === 'Enter') engine.applyZip(); }}
-                aria-label="ZIP code"
-              />
-              <button className="btn btn-primary btn-sm" onClick={engine.applyZip}>OK</button>
-            </span>
-          )}
-        </section>
+        {/* Conversation — the greeting bubble is the single seeded greeting. */}
+        <section className="voice-chat" aria-label="Conversation with Care Guide">
+          {firstMessage && renderBubble(firstMessage)}
 
-        {/* Conversation */}
-        <section className="voice-chat" aria-live="polite" aria-label="Conversation with Care Guide">
-          {session.messages.map((m) => (
-            <div key={m.id} className={m.from === 'guide' ? 'bubble bubble-guide' : 'bubble bubble-user'}>
-              {m.from === 'guide' && <span className="bubble-avatar" aria-hidden="true">✦</span>}
-              <p>{m.text}</p>
+          {/* Quiet context line directly under the greeting. */}
+          <p className="context-line">
+            <span>{s.yourLocation}: <strong>{engine.locationLabel}</strong></span>
+            <button className="inline-link" onClick={() => engine.setZipOpen(!engine.zipOpen)}>{s.changeLocation}</button>
+            {engine.zipOpen && (
+              <span className="zip-inline">
+                <input
+                  className="text-input zip-input"
+                  inputMode="numeric"
+                  maxLength={5}
+                  placeholder="21044"
+                  value={engine.zipDraft}
+                  onChange={(e) => engine.setZipDraft(e.target.value.replace(/\D/g, ''))}
+                  onKeyDown={(e) => { if (e.key === 'Enter') engine.applyZip(); }}
+                  aria-label="ZIP code"
+                />
+                <button className="btn btn-primary btn-sm" onClick={engine.applyZip}>OK</button>
+              </span>
+            )}
+          </p>
+
+          {/* Starter chips in first-person voice, under the greeting. */}
+          {!hasUserMessage && (
+            <div className="voice-chips" aria-label="Quick choices">
+              {QUICK_CHIPS.slice(0, 3).map((chip) => (
+                <button key={chip.id} className="chip" onClick={() => engine.onChipTap(lang === 'es' ? chip.labelEs : chip.labelEn)}>
+                  {lang === 'es' ? chip.labelEs : chip.labelEn}
+                </button>
+              ))}
             </div>
-          ))}
+          )}
+
+          {restMessages.map(renderBubble)}
           {engine.interim && (
-            <div className="bubble bubble-interim" aria-label="Hearing you now">
+            <div className="bubble bubble-interim" aria-live="off" aria-label={s.hearingNow}>
               <p>“{engine.interim}…”</p>
             </div>
           )}
           <div ref={chatEndRef} />
         </section>
 
+        {/* One visually hidden polite status announces ONLY completed guide
+            replies — the transcript itself carries no live region. */}
+        <div className="visually-hidden" aria-live="polite">{lastGuide?.text ?? ''}</div>
+
         {engine.micNote && (
           <p className="voice-note" role="status">{engine.micNote}</p>
         )}
-
-        {/* The mic — big, always visible, one tap to talk */}
-        <section className="voice-mic-area">
-          <button
-            className={`mic-btn mic-${engine.mic}`}
-            onClick={engine.onMicTap}
-            aria-label={engine.mic === 'speaking' ? 'Stop speaking' : engine.mic === 'listening' ? 'Stop listening' : s.tapToTalk}
-            aria-pressed={engine.mic === 'listening'}
-          >
-            <span className="mic-ring" aria-hidden="true" />
-            <span className="mic-icon" aria-hidden="true">{engine.mic === 'speaking' ? '🔊' : '🎙️'}</span>
-          </button>
-          <p className="mic-status" aria-live="polite">{micLabel}</p>
-          <p className="mic-hint">{s.tapMicHint}</p>
-          {!engine.micSupported && (
-            <p className="voice-note">{s.noMicSupport}</p>
-          )}
-        </section>
-
-        {/* Quick choices — tap instead of talking */}
-        <section className="voice-chips" aria-label="Quick choices">
-          {QUICK_CHIPS.map((chip) => (
-            <button key={chip.id} className="chip" onClick={() => engine.onChipTap(lang === 'es' ? chip.labelEs : chip.labelEn)}>
-              {lang === 'es' ? chip.labelEs : chip.labelEn}
-            </button>
-          ))}
-        </section>
-
-        {/* Type instead */}
-        <form
-          className="voice-input-row"
-          onSubmit={(e) => { e.preventDefault(); const t = engine.input; engine.setInput(''); engine.handleUserText(t); }}
-        >
-          <input
-            ref={engine.inputRef}
-            className="text-input voice-input"
-            value={engine.input}
-            onChange={(e) => engine.setInput(e.target.value)}
-            placeholder={s.typePlaceholder}
-            aria-label={s.typePlaceholder}
-          />
-          <button className="btn btn-primary" type="submit" disabled={!engine.input.trim()}>{s.send}</button>
-        </form>
+        {!engine.micSupported && (
+          <p className="voice-note">{s.noMicSupport}</p>
+        )}
 
         {/* Contextual quick replies — follow-ups for the last answer */}
         {session.suggestions.length > 0 && (
@@ -170,23 +223,25 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
           </section>
         )}
 
-        {/* Results — three large friendly cards at a time */}
+        {/* Results as recommendations: the guide's intro is already a bubble
+            in the flow above; the cards render directly beneath it here. */}
         {session.results !== null && (
           <section className="voice-results" aria-label="Results">
-            <div className="voice-results-head">
-              <h2>{s.resultsCount(session.results.length)}</h2>
-              <p className="count-sub">{session.results.length > 0 ? s.showing(1, session.shown, session.results.length) : ''}</p>
-            </div>
+            <p className="results-quiet">
+              {s.resultsCount(session.results.length)}
+              {session.results.length > 0 ? ` · ${s.showing(1, session.shown, session.results.length)}` : ''}
+            </p>
             {session.notices.map((n, i) => (
               <p key={i} className="data-notice voice-notice-inline">{n}</p>
             ))}
             {session.results.length === 0 ? (
               <div className="empty-results">
-                <h2>{lang === 'es' ? 'No encontré nada por aquí' : 'Nothing turned up nearby'}</h2>
-                <p>{lang === 'es'
-                  ? 'Prueba buscar más lejos, o dime otro tipo de atención.'
-                  : 'Try searching farther out, or tell me a different kind of care.'}</p>
-                <button className="btn btn-primary" onClick={() => engine.handleUserText(lang === 'es' ? 'más lejos' : 'farther')}>{s.farther}</button>
+                <h2>{s.emptyTitle}</h2>
+                <p>{s.emptyBody}</p>
+                <div className="voice-followups" style={{ justifyContent: 'center' }}>
+                  <button className="btn btn-primary" onClick={() => engine.handleUserText(lang === 'es' ? 'más lejos' : 'farther')}>{s.lookFarther}</button>
+                  <button className="btn btn-outline" onClick={engine.startOver}>{s.trySomethingElse}</button>
+                </div>
               </div>
             ) : (
               <>
@@ -214,13 +269,23 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
                 </div>
                 <div className="voice-chips voice-refine-chips">
                   <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'acepta pacientes nuevos' : 'accepting new patients')}>{s.acceptingOnly}</button>
-                  <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'doctora' : 'female provider')}>{lang === 'es' ? 'Doctora' : 'Female provider'}</button>
-                  <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'hombre' : 'male provider')}>{lang === 'es' ? 'Doctor' : 'Male provider'}</button>
+                  <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'doctora' : 'female provider')}>{s.femaleDoctor}</button>
+                  <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'hombre' : 'male provider')}>{s.maleDoctor}</button>
                 </div>
               </>
             )}
           </section>
         )}
+
+        {/* Composer at the end of the transcript + collapsed bar pinned
+            to the bottom that expands into it on focus/tap. */}
+        <div
+          className="composer-dock"
+          style={keyboardOffset > 0 ? { transform: `translateY(${-keyboardOffset}px)` } : undefined}
+        >
+          {composer}
+        </div>
+        <p className="scope-footnote">{s.scopeFootnote}</p>
 
         {/* Escape hatches */}
         <section className="voice-footer-actions">

@@ -6,12 +6,14 @@ import { ZIP_CENTROIDS } from '../lib/data';
 import { displayName, formatCount, titleCase } from '../lib/format';
 
 // Default Leaflet marker icon assets are not bundled by Vite; use a div icon.
+// 24px accent pin with a white number; the 44px transparent hit ring is
+// the touch target, the visual pin stays small.
 const pinIcon = (n: number) =>
   L.divIcon({
     className: 'map-pin',
-    html: `<span class="pin-num">${n}</span>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
+    html: `<span class="pin-hit"><span class="pin-num">${n}</span></span>`,
+    iconSize: [44, 44],
+    iconAnchor: [22, 22],
   });
 
 function FitBounds({ points }: { points: [number, number][] }) {
@@ -45,6 +47,7 @@ export default function MapView({ results, geo, onSelect }: {
         {results.length > 500 ? ' — only the first 500 are plotted on the map.' : '.'}
         {' '}Pins are placed at the provider’s ZIP-code area, not an exact address.
       </p>
+      <p className="map-hint">Pinch or drag to explore the map — tap a pin to see that provider.</p>
       <div className="map-wrap">
         <MapContainer center={[geo.lat, geo.lng]} zoom={11} className="leaflet-map" scrollWheelZoom>
           <TileLayer

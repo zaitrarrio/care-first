@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Provider } from '../lib/data';
 import {
   NETWORKS, DATASET_ZIPS, ZIP_CENTROIDS, BROWSE_CATEGORIES, COMMON_SEARCHES,
@@ -6,12 +6,13 @@ import {
 } from '../lib/data';
 import type { AppState, LocationState, Navigate } from '../App';
 import { titleCase, titleCaseName, displayName } from '../lib/format';
+import { ChevronIcon, CloseIcon, SearchIcon } from './icons';
 
 function greeting(): string {
   const h = new Date().getHours();
-  if (h < 12) return 'Good Morning!';
-  if (h < 17) return 'Good Afternoon!';
-  return 'Good Evening!';
+  if (h < 12) return 'Good morning!';
+  if (h < 17) return 'Good afternoon!';
+  return 'Good evening!';
 }
 
 interface HomeProps {
@@ -34,6 +35,25 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
   const boxRef = useRef<HTMLDivElement>(null);
 
   const specialties = useMemo(() => (providers ? allSpecialties(providers) : []), [providers]);
+
+  // Modals are non-trapping: Escape closes, focus returns to the element
+  // that opened the modal.
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const modalOpen = locOpen || catModal !== null;
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setLocOpen(false); setCatModal(null); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modalOpen]);
+  useEffect(() => {
+    if (!modalOpen && lastTriggerRef.current) {
+      lastTriggerRef.current.focus();
+      lastTriggerRef.current = null;
+    }
+  }, [modalOpen]);
 
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -70,18 +90,18 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
   });
 
   return (
-    <main className="home">
+    <main className="home" id="main">
       <section className="hero">
         <div className="hero-inner">
           <p className="greeting">{greeting()}</p>
-          <h1>Browse or search to find the care you need.</h1>
+          <h1 tabIndex={-1}>Browse or search to find the care you need.</h1>
 
           <div className="hero-controls">
             <div className="control-group">
               <label>Select a network</label>
               <div className="dropdown-wrap">
                 <button className="select-box" onClick={() => setNetworkOpen(!networkOpen)} aria-expanded={networkOpen}>
-                  {state.network} <span className="caret">▾</span>
+                  {state.network} <span className="caret"><ChevronIcon size={18} /></span>
                 </button>
                 {networkOpen && (
                   <div className="dropdown-list network-list">
@@ -99,15 +119,15 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
 
             <div className="control-group">
               <label>City, state or zip</label>
-              <button className="select-box" onClick={() => { setLocDraft(state.location); setLocOpen(true); }}>
-                {titleCase(state.location.city)}, MD {state.location.zip} <span className="caret">▾</span>
+              <button className="select-box" onClick={(e) => { lastTriggerRef.current = e.currentTarget; setLocDraft(state.location); setLocOpen(true); }}>
+                {titleCase(state.location.city)}, MD {state.location.zip} <span className="caret"><ChevronIcon size={18} /></span>
               </button>
             </div>
           </div>
 
           <div className="search-wrap" ref={boxRef}>
             <div className="search-box">
-              <span className="search-icon">⌕</span>
+              <span className="search-icon"><SearchIcon size={20} /></span>
               <input
                 value={query}
                 placeholder="Search for People, Places and Medical Specialties"
@@ -116,7 +136,7 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
                 onKeyDown={(e) => { if (e.key === 'Enter') submitSearch(); }}
                 aria-label="Search for People, Places and Medical Specialties"
               />
-              {query && <button className="clear-btn" onClick={() => setQuery('')} aria-label="Clear search">×</button>}
+              {query && <button className="clear-btn" onClick={() => setQuery('')} aria-label="Clear search"><CloseIcon size={20} /></button>}
               <button className="btn btn-primary" onClick={submitSearch}>Search</button>
             </div>
             {autoOpen && suggestions.length > 0 && (
@@ -140,7 +160,7 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
             <span className="cs-label">Common Searches:</span>
             <button className="cs-link" onClick={() => goSearch({ query: 'CloseKnit', categoryId: '', categoryLabel: 'CloseKnit' })}>CloseKnit</button>
             <div className="dropdown-wrap">
-              <button className="cs-link" onClick={() => setBhOpen(!bhOpen)}>Behavioral Health ▾</button>
+              <button className="cs-link" onClick={() => setBhOpen(!bhOpen)}>Behavioral Health <ChevronIcon size={18} /></button>
               {bhOpen && (
                 <div className="dropdown-list">
                   {COMMON_SEARCHES.behavioralHealth.map((it) => (
@@ -150,7 +170,7 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
               )}
             </div>
             <div className="dropdown-wrap">
-              <button className="cs-link" onClick={() => setSpOpen(!spOpen)}>Specialist ▾</button>
+              <button className="cs-link" onClick={() => setSpOpen(!spOpen)}>Specialist <ChevronIcon size={18} /></button>
               {spOpen && (
                 <div className="dropdown-list">
                   {COMMON_SEARCHES.specialist.map((it) => (
@@ -175,9 +195,9 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
         <h2>Browse by category</h2>
         <div className="cat-grid">
           {BROWSE_CATEGORIES.map((c) => (
-            <button key={c.id} className="cat-card" onClick={() => {
+            <button key={c.id} className="cat-card" onClick={(e) => {
               if (c.mode === 'direct' && c.directMatch) goSearch({ query: '', categoryId: c.id, categoryLabel: c.title });
-              else setCatModal(c.id);
+              else { lastTriggerRef.current = e.currentTarget; setCatModal(c.id); }
             }}>
               <span className="cat-title">{c.title}</span>
               <span className="cat-desc">{c.description}</span>
@@ -243,10 +263,11 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
       {locOpen && (
         <div className="modal-overlay" onClick={() => setLocOpen(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Choose location">
+            <button className="modal-close" onClick={() => setLocOpen(false)} aria-label="Close"><CloseIcon size={20} /></button>
             <h2>Location</h2>
-            <label className="field-label">Location Search</label>
-            <input className="text-input" value={locQuery} placeholder="Enter a city or ZIP code"
-              onChange={(e) => setLocQuery(e.target.value)} autoFocus />
+            <label className="field-label" htmlFor="loc-search">Location search</label>
+            <input id="loc-search" className="text-input" value={locQuery} placeholder="Enter a city or ZIP code"
+              onChange={(e) => setLocQuery(e.target.value)} autoFocus aria-label="Location search" />
             <div className="field-label">Suggested Locations</div>
             <div className="loc-list">
               {locMatches.map((z) => (
@@ -268,6 +289,7 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
       {catModal && (
         <div className="modal-overlay" onClick={() => setCatModal(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Choose a category">
+            <button className="modal-close" onClick={() => setCatModal(null)} aria-label="Close"><CloseIcon size={20} /></button>
             <h2>{BROWSE_CATEGORIES.find((c) => c.id === catModal)?.title}</h2>
             <div className="cat-list">
               {BROWSE_CATEGORIES.find((c) => c.id === catModal)?.items?.map((it) => (
