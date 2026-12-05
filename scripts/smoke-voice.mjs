@@ -4,7 +4,7 @@
 //
 // Usage: node scripts/smoke-voice.mjs
 import { execSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -180,7 +180,7 @@ try {
   }));
   execSync(`npx tsc -p ${join(outDir5, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
   const i18n = require(join(outDir5, 'i18n.js'));
-  eq('logic version bumped to the design fixes', VOICE_LOGIC_VERSION, '2026-12-05-design-fixes');
+  eq('logic version bumped to the imagery round', VOICE_LOGIC_VERSION, '2026-12-05-imagery');
   check('starter chips are first-person', QUICK_CHIPS.every((c) => c.labelEn.startsWith('I need ')));
   eq('starter chip "I need a dentist" parses as dental', parseInput('I need a dentist', 'en').search?.categoryId, 'dental');
   eq('starter chip "I need a doctor for a check-up" parses as primary care', parseInput('I need a doctor for a check-up', 'en').search?.categoryId, 'primary-care');
@@ -199,6 +199,22 @@ try {
     .flatMap((v) => (typeof v === 'string' ? [v] : []));
   check('no emoji or dingbats in any UI string', allUiText.every((v) => !emojiRe.test(v)));
   check('scope footnote keeps the honest data anchors', /5,641/.test(enStrings.scopeFootnote) && /2026-09-22/.test(enStrings.scopeFootnote) && /guest/i.test(enStrings.scopeFootnote));
+  eq('eyebrow names personal care', enStrings.eyebrow, 'Personal care, close to home');
+  check('eyebrow translated', esStrings.eyebrow === 'Atención personal, cerca de casa');
+  eq('empty peek preview is short and static', enStrings.peekPreviewEmpty, 'Here to help you find care');
+  check('empty peek preview translated', esStrings.peekPreviewEmpty === 'Aquí para ayudarte a encontrar atención');
+  check('peek preview is short enough not to truncate', enStrings.peekPreviewEmpty.length <= 40 && esStrings.peekPreviewEmpty.length <= 45);
+  // Hero + supporting photos are self-hosted real files, web-sized.
+  for (const f of ['hero-care.jpg', 'doctor-smiling.jpg']) {
+    const p = join(root, 'public/images', f);
+    check(`image ${f} exists in public/images`, existsSync(p));
+    if (existsSync(p)) check(`image ${f} under 150 KB`, statSync(p).size < 150 * 1024);
+  }
+  // Omit-if-unknown, extended: profile never prints the unknown rows.
+  const profileSrc = readFileSync(join(root, 'src/components/Profile.tsx'), 'utf8');
+  check('profile never prints No/Unknown', !/No\/Unknown/.test(profileSrc));
+  check('profile never prints office-hours dataset note', !/Office hours are not included/.test(profileSrc));
+  check('profile never prints accessibility dataset note', !/Accessibility details are not included/.test(profileSrc));
   rmSync(outDir5, { recursive: true, force: true });
 
   console.log('Spoken results:');

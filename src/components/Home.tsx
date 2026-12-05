@@ -93,6 +93,7 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
     <main className="home" id="main">
       <section className="hero">
         <div className="hero-inner">
+          <div className="hero-copy">
           <p className="greeting">{greeting()}</p>
           <h1 tabIndex={-1}>Browse or search to find the care you need.</h1>
 
@@ -188,6 +189,11 @@ export default function Home({ providers, state, navigate, onLogin }: HomeProps)
             </div>
             <button className="btn btn-light" onClick={() => goSearch({ query: 'CloseKnit', categoryId: '', categoryLabel: 'CloseKnit' })}>View More</button>
           </div>
+          </div>
+          {/* Ambient photo only — never a provider portrait. */}
+          <figure className="hero-home-photo" aria-hidden="true">
+            <img src="/images/doctor-smiling.jpg" alt="" width={760} height={507} loading="lazy" />
+          </figure>
         </div>
       </section>
 

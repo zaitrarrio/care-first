@@ -44,6 +44,16 @@ export function SoundLineIcon(props: IconProps) {
   );
 }
 
+/** Care: a plain heart outline — the personal-care motif. Thin stroke,
+ * same set as everything else; never filled, never paired with a face. */
+export function HeartIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 20.5C7 16.6 3.8 13.6 3.8 9.9 3.8 7.3 5.9 5.3 8.4 5.3c1.5 0 2.8.8 3.6 2 .8-1.2 2.1-2 3.6-2 2.5 0 4.6 2 4.6 4.6 0 3.7-3.2 6.7-8.2 10.6Z" />
+    </Svg>
+  );
+}
+
 /** Send: a diagonal up-right arrow. */
 export function SendIcon(props: IconProps) {
   return (

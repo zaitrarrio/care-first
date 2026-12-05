@@ -139,16 +139,9 @@ export default function Profile({ providers, state, navigate }: {
               <a className="btn btn-outline btn-sm" href={directionsUrl(loc.address, loc.city, loc.state, loc.zip)} target="_blank" rel="noreferrer">Directions</a>{' '}
               {loc.phone && <a className="btn btn-primary btn-sm" href={telHref(loc.phone)}>Call</a>}
             </p>
-            <details className="ada">
-              <summary>ADA Building Access</summary>
-              <p>External Building: No/Unknown</p>
-              <p>Interior Building: No/Unknown</p>
-              <p className="fp-note">Accessibility details are not included in this dataset.</p>
-            </details>
           </div>
         ))}
         {e?.locationCountNote && <p className="fp-note">{e.locationCountNote}</p>}
-        <p className="fp-note">Office hours are not included in this dataset.</p>
       </Accordion>
 
       {(e?.medicalGroup || e?.admittingPrivileges?.length) && (

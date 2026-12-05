@@ -4,8 +4,9 @@
 // panel (or navigating between views) never loses a word of it.
 //
 // Closed, the dock is a visible peek card: presence pebble + "Care Guide"
-// + one line of live preview (the guide's last message, else the greeting)
-// + a text button. The peek IS the button that opens the panel.
+// + one line of live preview (the guide's last message once there is a
+// conversation, else a short static line) + a text button. The peek IS
+// the button that opens the panel, and it hides while the panel is open.
 // The panel is NON-MODAL by design (the dock exists so a visitor can keep
 // browsing while chatting): no focus trap, background stays interactive
 // and scrollable — but focus moves into the panel on open, returns to the
@@ -68,8 +69,10 @@ export default function AssistantDock({ providers, state, navigate, lang, onLang
 
   const shownResults = session.results?.slice(0, session.shown) ?? [];
   const lastGuide = [...session.messages].reverse().find((m) => m.from === 'guide');
-  const preview = lastGuide?.text ?? '';
   const hasConversation = session.messages.length > 1;
+  // Empty state: a short static line, never the long greeting truncated
+  // mid-word. Once there is a real conversation, preview the last reply.
+  const preview = hasConversation ? lastGuide?.text ?? '' : s.peekPreviewEmpty;
 
   function submitInput() {
     const t = engine.input;
@@ -79,21 +82,26 @@ export default function AssistantDock({ providers, state, navigate, lang, onLang
 
   return (
     <>
-      <button
-        ref={peekRef}
-        type="button"
-        className="assistant-peek"
-        onClick={() => setOpen(true)}
-        aria-expanded={open}
-        aria-label={hasConversation ? s.continueChatting : s.chatWithGuide}
-      >
-        <PresencePebble />
-        <span className="peek-body">
-          <span className="peek-name">{s.guideName}</span>
-          <span className="peek-preview">{preview}</span>
-        </span>
-        <span className="peek-action">{hasConversation ? s.continueChatting : s.chatWithGuide}</span>
-      </button>
+      {/* The peek hides while the panel is open — showing both at once
+          was the reported overlap. Focus returns to the peek on close:
+          the effect below runs after the peek remounts. */}
+      {!open && (
+        <button
+          ref={peekRef}
+          type="button"
+          className="assistant-peek"
+          onClick={() => setOpen(true)}
+          aria-expanded={open}
+          aria-label={hasConversation ? s.continueChatting : s.chatWithGuide}
+        >
+          <PresencePebble />
+          <span className="peek-body">
+            <span className="peek-name">{s.guideName}</span>
+            <span className="peek-preview">{preview}</span>
+          </span>
+          <span className="peek-action">{hasConversation ? s.continueChatting : s.chatWithGuide}</span>
+        </button>
+      )}
       {open && (
         <section
           ref={panelRef}

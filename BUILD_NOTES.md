@@ -794,3 +794,88 @@ in the built bundle: 0 occurrences of `AudioContext`,
 - `wrangler pages dev` locally: `GET /api/live-token` returns
   `{"error":"voice_not_configured"}` with HTTP 503, proving the
   Function executes and the no-key path works.
+
+## Imagery (2026-12-05)
+
+The redesign removed the cartoon avatar and all decoration, and the
+landing read as anonymous and blank — the user's verdict: "there is no
+imagery or any indicator that this is a personal care resource." This
+round adds real photography and explicit personal-care indicators.
+
+### Images (self-hosted under `public/images/`, never hotlinked)
+
+- `hero-care.jpg` (1100×717, 73 KB) — the landing hero. A smiling
+  female clinician in a white coat talking warmly with an older woman
+  patient in a clinic exam room; both are smiling, natural light.
+  Source: Unsplash, photo `1631217868264-e5b90bb7e133`
+  (`https://images.unsplash.com/photo-1631217868264-e5b90bb7e133`),
+  Unsplash License (free to use, no attribution required). Downloaded
+  at 1400w, resized to 1100w, JPEG q78 progressive. Chosen from 10
+  candidates viewed in full: the others were solo portraits (read as
+  a specific person), equipment close-ups, a sombre memorial shot, or
+  a cold IV stand. The badge on the clinician's coat reads "Urologic
+  Oncology Branch" (an NCI photo) — small at display size, left as is.
+- `doctor-smiling.jpg` (760×507, 63 KB) — the classic directory home
+  header, small, beside the search. A smiling female doctor outdoors
+  in sunlight. Source: Unsplash, photo `1559839734-2b71ea197ec2`,
+  Unsplash License, resized to 760w, JPEG q78 progressive.
+
+Both are decorative/ambient ONLY: `aria-hidden`, empty alt, no text
+baked in, never on a provider card or profile, never presented as any
+listed provider. No text sits over either photo, so no overlay or
+scrim was needed; the eyebrow text beside the hero is accent-dark on
+the warm page (AA, covered by `scripts/contrast-check.mjs`).
+
+### Indicators (visual + copy, no emoji, no mic icon)
+
+- Eyebrow above the headline, both languages: "Personal care, close
+  to home" / "Atención personal, cerca de casa", with a thin-stroke
+  heart-outline mark from the existing icon set (`HeartIcon`,
+  `src/components/icons.tsx`) — the care motif, evaluated against a
+  hands motif and chosen because a heart reads as care at 18px
+  without reading as a logo or a cartoon.
+- The hero photo + eyebrow + visible serif headline together make the
+  purpose obvious on first paint.
+
+### Sparseness (re-check follow-up)
+
+- The landing is now two columns on desktop (≥960px): photo + promise
+  on the left, conversation on the right, in a 1120px measure —
+  `VoiceGuide.tsx` `.voice-hero` grid, `index.css`. On a phone it
+  stacks: eyebrow, headline, photo (16:10), then the chat. The
+  compact footer from the earlier fix is unchanged.
+- The classic home hero is also two columns on desktop (≥860px):
+  search on the left, the supporting photo on the right.
+
+### Dock + profile (re-check follow-up)
+
+- Collapsed peek hides while the panel is open (`AssistantDock.tsx` —
+  `{!open && …}`); focus still returns to the peek on close because
+  the focus effect runs after the peek remounts.
+- Empty-state peek preview is a short static line
+  (`peekPreviewEmpty`: "Here to help you find care" / "Aquí para
+  ayudarte a encontrar atención") instead of the long greeting
+  truncated mid-word.
+- Profile: the ADA Building Access details block is gone entirely
+  (every sub-field was "No/Unknown"), and the "Office hours are not
+  included in this dataset." note is gone — the omit-if-unknown rule
+  now covers them. The Results filter-panel notes that explain a
+  filter is not in the dataset are deliberately unchanged: those are
+  honest explanations of filter behaviour, not data placeholders.
+
+### Verification (2026-12-05)
+
+- `npm run build` clean (only the pre-existing chunk-size warning).
+- `npm run test:voice`: 220 existing + 12 new (eyebrow EN/ES,
+  peek-preview EN/ES + length guard, both image files exist and are
+  under 150 KB, profile never prints No/Unknown or the two dataset
+  notes) — see `scripts/smoke-voice.mjs`.
+- `node scripts/contrast-check.mjs`: all pass.
+- `vite preview`: voice home 200, `/providers.json` 200, both images
+  200 from `/images/…`; built bundle contains
+  `2026-12-05-imagery`, and zero `AudioContext` / `AudioWorklet` /
+  `speechSynthesis` / `SpeechRecognition`.
+- Not verifiable from this VM: live-browser proof that the hero photo
+  actually renders warm and personal, that the two-column landing
+  feels complete on a real desktop and phone, and that the peek/panel
+  overlap is gone in a live render.

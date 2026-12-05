@@ -6,12 +6,13 @@
 // without voice support still works fully.
 //
 // First paint on a phone, in order: slim top bar (presence + language +
-// voice toggle), the visible serif headline (the page's promise), the
-// opening guide bubble (the single seeded greeting), a quiet context line
-// with the location, all six starter chips in first-person voice, then the
-// conversation and the composer at the end of the transcript — plus a
-// collapsed 48px bar pinned to the bottom that expands into the full
-// composer on focus/tap.
+// voice toggle), the eyebrow + visible serif headline + warm hero photo,
+// then the conversation — greeting bubble, location line, all six starter
+// chips — with the composer at the end of the transcript, plus a collapsed
+// 48px bar pinned to the bottom that expands into the full composer on
+// focus/tap. On desktop the hero is two columns (photo + promise on the
+// left, conversation on the right) so the page feels complete instead of
+// a narrow column in a wide viewport.
 //
 // The conversation logic lives in useAssistantEngine (shared with the
 // floating AssistantDock on the directory views); this file is the
@@ -23,7 +24,7 @@ import type { Lang } from '../lib/voice';
 import { useAssistantEngine } from '../lib/useAssistantEngine';
 import AssistantResultCard from './AssistantResultCard';
 import TalkButton, { PresencePebble, talkStatusLine } from './TalkButton';
-import { SoundLineIcon } from './icons';
+import { HeartIcon, SoundLineIcon } from './icons';
 import type { AppState, Navigate } from '../App';
 
 function reducedMotion(): boolean {
@@ -155,14 +156,24 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
           </div>
         </div>
 
-        {/* The editorial headline, set in the Fraunces display face — the
-            page's promise. The greeting bubble below it does the
-            conversational work (who I am, what to say), so the two never
-            repeat each other. */}
-        <h1 className="voice-headline" tabIndex={-1}>{s.taskHeading}</h1>
-
-        {/* Conversation — the greeting bubble is the single seeded greeting. */}
-        <section className="voice-chat" aria-label="Conversation with Care Guide">
+        {/* Two-column hero on desktop: the promise + photo on the left,
+            the conversation on the right. On a phone it stacks — eyebrow,
+            headline, photo, then the chat. The photo is decorative and
+            ambient (aria-hidden): it never stands in for a provider. */}
+        <div className="voice-hero">
+          <div className="voice-hero-intro">
+            <p className="eyebrow"><HeartIcon size={18} />{s.eyebrow}</p>
+            {/* The editorial headline, set in the Fraunces display face —
+                the page's promise. The greeting bubble below it does the
+                conversational work, so the two never repeat each other. */}
+            <h1 className="voice-headline" tabIndex={-1}>{s.taskHeading}</h1>
+            <figure className="hero-photo" aria-hidden="true">
+              <img src="/images/hero-care.jpg" alt="" width={1100} height={717} fetchPriority="high" />
+            </figure>
+          </div>
+          <div className="voice-hero-chat">
+            {/* Conversation — the greeting bubble is the single seeded greeting. */}
+            <section className="voice-chat" aria-label="Conversation with Care Guide">
           {firstMessage && renderBubble(firstMessage)}
 
           {/* Quiet context line directly under the greeting. */}
@@ -291,6 +302,8 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
           style={keyboardOffset > 0 ? { transform: `translateY(${-keyboardOffset}px)` } : undefined}
         >
           {composer}
+        </div>
+          </div>
         </div>
         <p className="scope-footnote">{s.scopeFootnote}</p>
 
