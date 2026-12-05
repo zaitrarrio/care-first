@@ -22,9 +22,11 @@ import { useEffect, useRef, useState } from 'react';
 import { QUICK_CHIPS, VOICE_LOGIC_VERSION } from '../lib/voice';
 import type { Lang } from '../lib/voice';
 import { useAssistantEngine } from '../lib/useAssistantEngine';
+import { BROWSE_CATEGORIES } from '../lib/data';
+import { searchRequestToDirectory } from '../lib/assistant';
 import AssistantResultCard from './AssistantResultCard';
 import TalkButton, { PresencePebble, talkStatusLine } from './TalkButton';
-import { HeartIcon, SoundLineIcon } from './icons';
+import { ChevronIcon, HeartIcon, SoundLineIcon } from './icons';
 import type { AppState, Navigate } from '../App';
 
 function reducedMotion(): boolean {
@@ -168,7 +170,7 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
                 conversational work, so the two never repeat each other. */}
             <h1 className="voice-headline" tabIndex={-1}>{s.taskHeading}</h1>
             <figure className="hero-photo" aria-hidden="true">
-              <img src="/images/hero-care.jpg" alt="" width={1100} height={717} fetchPriority="high" />
+              <img src="/images/hero-care.jpg" alt="" width={1100} height={619} fetchPriority="high" />
             </figure>
           </div>
           <div className="voice-hero-chat">
@@ -305,6 +307,29 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
         </div>
           </div>
         </div>
+
+        {/* Quiet category shortcuts: one calm strip below the hero so the
+            desktop page feels complete. Same mapping the chat's "see all"
+            uses — modal categories open at their first item (e.g. All
+            Primary Care), direct ones at the category itself. */}
+        <section className="voice-categories" aria-label={s.browseByCategory}>
+          <h2>{s.browseByCategory}</h2>
+          <div className="voice-category-row">
+            {BROWSE_CATEGORIES.map((c) => (
+              <button
+                key={c.id}
+                className="chip voice-category-chip"
+                onClick={() => {
+                  const dir = searchRequestToDirectory({ categoryId: c.id }, 'list');
+                  navigate({ view: 'results', categoryId: dir.categoryId, categoryLabel: dir.categoryLabel, query: dir.query, radius: dir.radius, sort: dir.sort, page: 1, searchView: 'list' });
+                }}
+              >
+                {c.title} <ChevronIcon size={16} direction="right" />
+              </button>
+            ))}
+          </div>
+        </section>
+
         <p className="scope-footnote">{s.scopeFootnote}</p>
 
         {/* Escape hatches */}

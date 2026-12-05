@@ -51,6 +51,7 @@ export interface UiStrings {
   taskHeading: string;
   eyebrow: string;
   peekPreviewEmpty: string;
+  browseByCategory: string;
   askGuide: string;
   closeChat: string;
   seeAllResults: string;
@@ -111,7 +112,8 @@ export const STRINGS: Record<Lang, UiStrings> = {
     hereToHelp: 'Here to help',
     taskHeading: 'Find the right care, close to home',
     eyebrow: 'Personal care, close to home',
-    peekPreviewEmpty: 'Here to help you find care',
+    peekPreviewEmpty: 'Here to help',
+    browseByCategory: 'Find care by category',
     askGuide: 'Ask Care Guide',
     closeChat: 'Close chat',
     seeAllResults: 'See all in the directory',
@@ -170,7 +172,8 @@ export const STRINGS: Record<Lang, UiStrings> = {
     hereToHelp: 'Aquí para ayudarte',
     taskHeading: 'Encuentra la atención adecuada, cerca de casa',
     eyebrow: 'Atención personal, cerca de casa',
-    peekPreviewEmpty: 'Aquí para ayudarte a encontrar atención',
+    peekPreviewEmpty: 'Aquí para ayudarte',
+    browseByCategory: 'Buscar atención por categoría',
     askGuide: 'Pregunta a tu guía',
     closeChat: 'Cerrar chat',
     seeAllResults: 'Ver todos en el directorio',

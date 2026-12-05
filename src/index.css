@@ -140,17 +140,9 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 /* Home / hero — flat, on the warm page */
 .hero { background: transparent; color: var(--ink); padding: 44px 20px 52px; border-bottom: 1px solid var(--border); }
 .hero-inner { max-width: 1120px; margin: 0 auto; display: grid; gap: 32px; align-items: start; }
-@media (min-width: 860px) {
-  .hero-inner { grid-template-columns: minmax(0, 1fr) 320px; }
-}
+/* The directory home carries no photo: the headshot-style portrait was
+   removed (it read as a specific provider), so the hero is copy only. */
 .hero-copy { min-width: 0; }
-/* Ambient photo beside the directory search — decorative only, never a
-   provider portrait. */
-.hero-home-photo { margin: 0; border-radius: 16px; overflow: hidden; aspect-ratio: 3 / 2; box-shadow: var(--shadow-sm); border: 1px solid var(--border); background: var(--soft); }
-.hero-home-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
-@media (max-width: 859px) {
-  .hero-home-photo { aspect-ratio: 16 / 9; }
-}
 .greeting { font-size: 19px; margin: 0 0 6px; color: var(--muted); }
 .hero h1 { font-size: 36px; margin: 0 0 28px; line-height: 1.15; }
 .hero-controls { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -335,8 +327,15 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 
 /* Two-column hero: promise + photo on the left, conversation on the
    right. Below 960px it stacks — eyebrow, headline, photo, then chat —
-   so the first paint still feels complete on a phone. */
-.voice-hero { display: grid; gap: 24px; align-items: start; }
+   so the first paint still feels complete on a phone. The single column
+   is declared EXPLICITLY in the base rule (and restated in the
+   max-width query below): an earlier live check saw the hero stay
+   two-column at ~384px, and the implicit grid default was the suspect
+   — the layout must never depend on an omitted template. */
+.voice-hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 959px) {
+  .voice-hero { grid-template-columns: minmax(0, 1fr); }
+}
 @media (min-width: 960px) {
   .voice-hero { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px; }
 }
@@ -344,11 +343,24 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 .voice-hero-chat { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .eyebrow { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-dark); }
 .eyebrow svg { color: var(--accent); flex-shrink: 0; }
-.hero-photo { margin: 0; border-radius: 16px; overflow: hidden; aspect-ratio: 4 / 3; box-shadow: var(--shadow-sm); border: 1px solid var(--border); background: var(--soft); }
+/* Warm sand tint behind the photo so the reserved space reads as
+   intentional while the image loads, never a pale empty rectangle. */
+.hero-photo { margin: 0; border-radius: 16px; overflow: hidden; aspect-ratio: 4 / 3; box-shadow: var(--shadow-sm); border: 1px solid var(--border); background: #e9e2d3; }
 .hero-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 @media (max-width: 959px) {
   .hero-photo { aspect-ratio: 16 / 10; }
 }
+
+/* Quiet category shortcuts below the hero: one calm strip that fills
+   the desktop page without clutter. Same chip treatment as the starter
+   chips, with a thin-stroke chevron — no new pictograms, no new
+   functionality beyond navigating to the directory with that category
+   applied (the same mapping the chat's "see all" uses). */
+.voice-categories { margin-top: 8px; }
+.voice-categories h2 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
+.voice-category-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.voice-category-chip { display: inline-flex; align-items: center; gap: 6px; }
+.voice-category-chip svg { color: var(--accent); flex-shrink: 0; }
 
 /* Slim top bar: presence + language + voice toggle. No hero card,
    no tagline. */
@@ -449,7 +461,7 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
    always keeps real width. */
 .assistant-peek {
   position: fixed; right: 20px; bottom: 20px; z-index: 80;
-  width: 320px; max-width: calc(100vw - 24px);
+  width: 340px; max-width: calc(100vw - 24px);
   background: #fff; border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow); padding: 14px 16px;
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left;

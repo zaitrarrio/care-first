@@ -879,3 +879,93 @@ the warm page (AA, covered by `scripts/contrast-check.mjs`).
   actually renders warm and personal, that the two-column landing
   feels complete on a real desktop and phone, and that the peek/panel
   overlap is gone in a live render.
+
+## Imagery fixes (2026-12-05)
+
+The live check of the imagery round passed the personal-care signal but
+found five defects; all five are fixed here (`2026-12-05-imagery-fixes`).
+
+### 1. Hero photo replaced — the badge
+The previous hero (Unsplash 1631217868264-e5b90bb7e133) was warm and
+right except one detail: zoomed in, the clinician's badge was legible
+and read "UROLOGIC ONCOLOGY BRANCH" — a specific specialty that does
+not match a general doctor/dentist/urgent-care directory.
+- New `hero-care.jpg` (1100×619, 71 KB, JPEG q78 progressive): a female
+  clinician in a white coat with a stethoscope talking with an older
+  woman patient across a desk in a bright clinic. Source: Unsplash,
+  photo `IaNoWVEYnWU` (Getty Images contributor), Unsplash License
+  (free to use, no attribution required). The file was taken from the
+  re-hosted copy at thedailyupside.com and verified watermark-free.
+- Checked at full size before committing: no badge, no name tag, no
+  logo, no readable text anywhere. The poster in the top-right corner
+  was zoomed to 4× — it is a blurred anatomical heart illustration
+  with no legible words; the blue binder labels and the monitor are
+  blank shapes. The 4:3 centre crop the desktop hero shows was also
+  viewed directly: both people fully in frame, nothing readable. Six
+  candidates were viewed in full; the rejected ones had a legible
+  badge/lanyard (Francisco Venâncio, Unsplash), a watermarked
+  credit line, a clipboard with visible text lines, or an unclear
+  licence (a lifestyle-medicine blog re-host, a small insurance blog).
+- Same treatment as before: self-hosted under `public/images/`,
+  decorative only (`aria-hidden`, empty alt), no text over it.
+
+### 2. Directory photo removed, not replaced
+`doctor-smiling.jpg` (smiling woman in a white coat, head-and-
+shoulders, facing the camera) was framed exactly like a provider
+headshot and could be mistaken for a specific provider's portrait.
+It is deleted from the repo (`public/images/doctor-smiling.jpg` is
+gone) and the `<figure>` is removed from `src/components/Home.tsx`;
+the directory home is copy-only now. The two-column
+`.hero-inner` rule that existed only to hold the photo is removed
+with it (leaving it would have left an empty 320px track).
+
+### 3. Narrow-width stacking — explicit, not implicit
+At ~384px the landing hero was reported staying two columns
+side-by-side. The stylesheet as deployed was checked (live CSS
+fetched from cared-for.pages.dev): the two-column rule was already
+correctly guarded by `@media (width>=960px)`, and the viewport meta
+is present — so no single line explains the observation, and the
+implicit single-column default was the suspect. The fix makes the
+layout explicit so it can never depend on an omitted template:
+`.voice-hero` now declares `grid-template-columns: minmax(0, 1fr)`
+in its base rule and restates it in an explicit
+`@media (max-width: 959px)` block; two columns exist only in the
+`min-width: 960px` block. Verified with a real headless-Chromium
+render at 384px (see below), measuring the intro/chat boxes — the
+photo stacks above the chat as intended.
+
+### 4. Peek preview fits
+The empty-state preview "Here to help you find care" still
+truncated to "Here to help you find c…" at desktop width. It is
+now "Here to help" / "Aquí para ayudarte" (both in `i18n.ts`), and
+the peek is widened 320→340px so the full line is always visible
+with no ellipsis. A smoke test guards both strings at ≤ 20 chars.
+
+### 5. Loading flash + desktop completeness
+- `.hero-photo` keeps its aspect-ratio (space reserved) but its
+  background is now a warm sand tint (`#e9e2d3`) instead of pale
+  blue-grey, so the space reads as intentional while the image loads.
+- A quiet category-shortcut strip sits below the hero on the
+  landing: "Find care by category" with one chip per browse category
+  (Primary Care, Medical Specialties, Urgent Care Center, Dental,
+  Vision, Retail Pharmacy). Each navigates to the directory with that
+  category applied, reusing `searchRequestToDirectory` — the same
+  mapping the chat's "see all" uses (modal categories open at their
+  first item, e.g. All Primary Care). Same chip treatment, thin-stroke
+  chevron, no new pictograms, no new functionality beyond the links.
+
+### Verification
+- `npm run build` clean; `npm run test:voice` 243 passed, 0 failed
+  (231 existing + 12 new; 4 older expectations were updated to the
+  intended new behaviour — version string, both peek-preview strings,
+  and the deleted portrait's existence check, which now asserts absence).
+- `node scripts/contrast-check.mjs`: all pass.
+- `vite preview` + headless Chromium: home 200, `/providers.json`
+  200, hero image 200; 384px render stacks the hero (photo above
+  chat) and the 1280px render shows the two-column hero with the
+  category strip below it; built bundle contains
+  `2026-12-05-imagery-fixes`, and zero `AudioContext` / `AudioWorklet`
+  / `speechSynthesis` / `SpeechRecognition`.
+- Not verifiable from this VM: live-browser proof on a REAL phone
+  viewport (headless Chromium at 384px is a layout check, not a
+  phone), and whether the new hero reads as warm on a real screen.

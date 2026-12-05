@@ -180,7 +180,7 @@ try {
   }));
   execSync(`npx tsc -p ${join(outDir5, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
   const i18n = require(join(outDir5, 'i18n.js'));
-  eq('logic version bumped to the imagery round', VOICE_LOGIC_VERSION, '2026-12-05-imagery');
+  eq('logic version bumped to the imagery-fixes round', VOICE_LOGIC_VERSION, '2026-12-05-imagery-fixes');
   check('starter chips are first-person', QUICK_CHIPS.every((c) => c.labelEn.startsWith('I need ')));
   eq('starter chip "I need a dentist" parses as dental', parseInput('I need a dentist', 'en').search?.categoryId, 'dental');
   eq('starter chip "I need a doctor for a check-up" parses as primary care', parseInput('I need a doctor for a check-up', 'en').search?.categoryId, 'primary-care');
@@ -201,15 +201,15 @@ try {
   check('scope footnote keeps the honest data anchors', /5,641/.test(enStrings.scopeFootnote) && /2026-09-22/.test(enStrings.scopeFootnote) && /guest/i.test(enStrings.scopeFootnote));
   eq('eyebrow names personal care', enStrings.eyebrow, 'Personal care, close to home');
   check('eyebrow translated', esStrings.eyebrow === 'Atención personal, cerca de casa');
-  eq('empty peek preview is short and static', enStrings.peekPreviewEmpty, 'Here to help you find care');
-  check('empty peek preview translated', esStrings.peekPreviewEmpty === 'Aquí para ayudarte a encontrar atención');
+  eq('empty peek preview is short and static', enStrings.peekPreviewEmpty, 'Here to help');
+  check('empty peek preview translated', esStrings.peekPreviewEmpty === 'Aquí para ayudarte');
   check('peek preview is short enough not to truncate', enStrings.peekPreviewEmpty.length <= 40 && esStrings.peekPreviewEmpty.length <= 45);
-  // Hero + supporting photos are self-hosted real files, web-sized.
-  for (const f of ['hero-care.jpg', 'doctor-smiling.jpg']) {
-    const p = join(root, 'public/images', f);
-    check(`image ${f} exists in public/images`, existsSync(p));
-    if (existsSync(p)) check(`image ${f} under 150 KB`, statSync(p).size < 150 * 1024);
-  }
+  // Hero photo is self-hosted and web-sized; the headshot-style portrait
+  // was deleted in the imagery-fixes round (read as a specific provider).
+  const heroPath = join(root, 'public/images', 'hero-care.jpg');
+  check('image hero-care.jpg exists in public/images', existsSync(heroPath));
+  if (existsSync(heroPath)) check('image hero-care.jpg under 150 KB', statSync(heroPath).size < 150 * 1024);
+  check('image doctor-smiling.jpg is deleted from public/images', !existsSync(join(root, 'public/images', 'doctor-smiling.jpg')));
   // Omit-if-unknown, extended: profile never prints the unknown rows.
   const profileSrc = readFileSync(join(root, 'src/components/Profile.tsx'), 'utf8');
   check('profile never prints No/Unknown', !/No\/Unknown/.test(profileSrc));
@@ -528,6 +528,33 @@ try {
   } finally {
     globalThis.fetch = realFetch;
   }
+
+  // --- Imagery fixes (2026-12-05) ---
+  // Source-level rules: no portrait photo in the directory home, the hero
+  // stacks explicitly below 960px, the peek preview is short enough to
+  // fit, and the hero file is optimised.
+  console.log('Imagery fixes:');
+  const homeSrc = readFileSync(join(root, 'src/components/Home.tsx'), 'utf8');
+  check('directory home has no <img> (portrait removed, not replaced)', !homeSrc.includes('<img'));
+  check('directory home has no doctor-smiling reference', !homeSrc.includes('doctor-smiling'));
+  check('deleted portrait file is gone from public/images', !existsSync(join(root, 'public/images/doctor-smiling.jpg')));
+  const heroStat = statSync(join(root, 'public/images/hero-care.jpg'));
+  check('hero photo exists and is optimised (<= 150 KB)', heroStat.size <= 150 * 1024, `(${heroStat.size} bytes)`);
+  const cssSrc = readFileSync(join(root, 'src/index.css'), 'utf8');
+  check('hero declares its single column explicitly (not an implicit default)',
+    cssSrc.includes('.voice-hero { display: grid; grid-template-columns: minmax(0, 1fr);'));
+  check('hero restates single column below 960px',
+    cssSrc.includes('@media (max-width: 959px) {\n  .voice-hero { grid-template-columns: minmax(0, 1fr); }'));
+  check('hero photo container has a warm tint while loading',
+    cssSrc.includes('.hero-photo { margin: 0; border-radius: 16px; overflow: hidden; aspect-ratio: 4 / 3; box-shadow: var(--shadow-sm); border: 1px solid var(--border); background: #e9e2d3; }'));
+  const i18nSrc = readFileSync(join(root, 'src/lib/i18n.ts'), 'utf8');
+  const peekPreviews = [...i18nSrc.matchAll(/peekPreviewEmpty: '([^']+)'/g)].map((m) => m[1]);
+  eq('peek empty preview exists in both languages', peekPreviews.length, 2);
+  check('peek empty preview is short enough to fit the pill (<= 20 chars)', peekPreviews.every((p) => p.length <= 20), `(${peekPreviews.join(' / ')})`);
+  const guideSrc = readFileSync(join(root, 'src/components/VoiceGuide.tsx'), 'utf8');
+  check('landing has a category-shortcut strip', guideSrc.includes('voice-categories') && guideSrc.includes('BROWSE_CATEGORIES'));
+  check('category strip reuses the directory mapping', guideSrc.includes("searchRequestToDirectory({ categoryId: c.id }, 'list')"));
+  check('category strip has no portrait/photo', !guideSrc.includes('hero-home-photo') && !guideSrc.includes('doctor-smiling'));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
