@@ -12,10 +12,13 @@
 //
 //   Row A (identity + sheet trigger): presence pebble + "Care Guide" +
 //     last guide line, truncated + chevron. Tapping toggles the sheet
-//     (directory views) or scrolls to the latest turn (voice view —
-//     the transcript IS the page there, so no sheet). When a reply
-//     lands while the sheet is closed on a directory view, Row A shows
-//     an unread indicator (dot + "New reply" text).
+//     on EVERY view, voice included — the sheet shows the latest turn
+//     (and its cards) above the bar. On the voice view the transcript
+//     below already shows the same turn; the sheet is the same control
+//     doing the same thing everywhere, so a tap on the landing behaves
+//     exactly like a tap on results. When a reply lands while the
+//     sheet is closed on a directory view, Row A shows an unread
+//     indicator (dot + "New reply" text).
 //   Row B: [Talk button] [text input, flex] [Send]. Talk is the shared
 //     rectangular 56px button, visually PRIMARY; Send is visually
 //     SECONDARY (outline/quiet, never a second accent-filled button).
@@ -33,7 +36,7 @@
 // no expansion, no mode switch. The input draft persists across
 // navigation (same bar, same mount — intended, not a leak).
 //
-// THE SHEET (directory views only): Row A toggles a sheet that expands
+// THE SHEET (every view, voice included): Row A toggles a sheet that expands
 // UPWARD from the bar itself — the dock panel reborn as the bar's own
 // expansion, same mount, same session, same Talk button (there is no
 // second Talk mount when the sheet is open). Latest turn only (latest
@@ -56,10 +59,6 @@ import AssistantResultCard from './AssistantResultCard';
 import TalkButton, { PresencePebble, talkStatusLine } from './TalkButton';
 import { ChevronIcon, CloseIcon } from './icons';
 import type { Navigate, View } from '../App';
-
-function reducedMotion(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 export default function ConversationBar({ engine, view, navigate, lang, barRef }: {
   engine: AssistantEngine;
@@ -100,11 +99,13 @@ export default function ConversationBar({ engine, view, navigate, lang, barRef }
     if (lastGuideId > seenGuideRef.current) setUnread(true);
   }, [lastGuideId, sheetOpen, isVoiceView]);
 
-  // Close the sheet when leaving for the voice view (the transcript IS
-  // the page there) and when the view changes under it.
+  // Close the sheet when the view changes under it. (It used to be
+  // force-closed on entering the voice view — the transcript IS the
+  // page there — but Row A must expand the sheet on the landing too,
+  // so the sheet is view-independent now.)
   useEffect(() => {
-    if (isVoiceView) setSheetOpen(false);
-  }, [isVoiceView]);
+    setSheetOpen(false);
+  }, [view]);
 
   // Lift the bar above the on-screen keyboard: the visual viewport
   // shrinks when the keyboard opens, and the fixed bar follows it.
@@ -141,11 +142,7 @@ export default function ConversationBar({ engine, view, navigate, lang, barRef }
   }
 
   function onRowA() {
-    if (isVoiceView) {
-      // The transcript IS the page: scroll to the latest turn.
-      document.getElementById('latest-turn')?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
-      return;
-    }
+    // One control, one behaviour, every view: Row A toggles the sheet.
     setSheetOpen((v) => !v);
   }
 
@@ -171,7 +168,7 @@ export default function ConversationBar({ engine, view, navigate, lang, barRef }
       data-voice-logic={VOICE_LOGIC_VERSION}
       style={keyboardOffset > 0 ? { transform: `translateY(${-keyboardOffset}px)` } : undefined}
     >
-      {sheetOpen && !isVoiceView && (
+      {sheetOpen && (
         <section className="conversation-sheet" role="dialog" aria-label={s.guideName}>
           <header className="sheet-head">
             <PresencePebble />
@@ -285,7 +282,7 @@ export default function ConversationBar({ engine, view, navigate, lang, barRef }
           type="button"
           className="conv-row-a"
           onClick={onRowA}
-          aria-expanded={isVoiceView ? undefined : sheetOpen}
+          aria-expanded={sheetOpen}
         >
           <PresencePebble />
           <span className="conv-row-a-body">
@@ -295,7 +292,7 @@ export default function ConversationBar({ engine, view, navigate, lang, barRef }
           {unread && !isVoiceView && (
             <span className="conv-unread"><span className="conv-unread-dot" aria-hidden="true" /><span>{s.newReply}</span></span>
           )}
-          <ChevronIcon direction={sheetOpen && !isVoiceView ? 'up' : 'down'} size={18} />
+          <ChevronIcon direction={sheetOpen ? 'up' : 'down'} size={18} />
         </button>
 
         {/* Row B: Talk (primary) + text input + Send (secondary). */}

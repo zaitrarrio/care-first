@@ -135,6 +135,39 @@ try {
   check('restored turn shows full cards again', await evalJs(`document.querySelectorAll('.voice-card').length`) >= 1);
   check('exactly one Talk button after restore', (await talkButtons()) === 1);
 
+  // --- Unified fixes (2026-12-06): sheet on the voice view + the
+  // three-request collapse. Fresh session (a full reload wipes the
+  // in-memory conversation), so the disclosure must come from THIS
+  // flow alone, not from the searches above. ---
+  await send('Page.navigate', { url: `${BASE}/?view=voice` });
+  await waitFor(`document.querySelector('.bubble-guide')`, 15000, 'greeting bubble (fresh)');
+  await waitFor(`document.querySelector('.conv-bar')`, 5000, 'conversation bar (fresh)');
+  // DEFECT 1: Row A on the voice view must expand the sheet, exactly
+  // as on directory views — latest turn + cards, then close again.
+  await evalJs(`document.querySelector('.conv-row-a').click()`);
+  await waitFor(`document.querySelector('.conversation-sheet')`, 5000, 'sheet opens on the voice view');
+  check('sheet expands from Row A on the landing/voice view', await evalJs(`!!document.querySelector('.conversation-sheet')`));
+  check('sheet on the voice view shows the greeting when no conversation yet', await evalJs(`document.querySelector('.conversation-sheet').textContent.includes('Care Guide')`));
+  await evalJs(`document.querySelector('.conv-row-a').click()`);
+  await sleep(300);
+  check('sheet closes from Row A on the voice view', await evalJs(`!document.querySelector('.conversation-sheet')`));
+  // DEFECT 2: count -> "show them" -> directions. The count turn must
+  // collapse behind "Earlier in this conversation" with an accurate
+  // summary that restores as a NEW turn.
+  await typeText('how many dentists near 21044?');
+  await waitFor(`[...document.querySelectorAll('.bubble-guide p')].some((p) => p.textContent.includes('2 Dental'))`, 12000, 'count answer');
+  await typeText('show them');
+  await waitFor(`document.querySelectorAll('.voice-card').length >= 1`, 15000, 'cards after show them');
+  await typeText('directions');
+  await waitFor(`[...document.querySelectorAll('.bubble-guide p')].some((p) => p.textContent.toLowerCase().includes('direction'))`, 12000, 'directions answer');
+  check('older turns collapse behind the Earlier disclosure after three requests', await evalJs(`!!document.querySelector('.earlier-disclosure')`));
+  check('the collapsed count turn shows an accurate summary', await evalJs(`[...document.querySelectorAll('.turn-summary')].some((e) => e.textContent.includes('2 Dental near 21044'))`));
+  const turnsBeforeRestore2 = await evalJs(`document.querySelectorAll('.turn-group').length`);
+  await evalJs(`document.querySelector('.turn-summary').click()`);
+  await waitFor(`document.querySelectorAll('.turn-group').length > ${turnsBeforeRestore2}`, 15000, 'restore appends a turn');
+  check('restoring the count summary appends a NEW turn (history unmutated)', await evalJs(`document.querySelectorAll('.turn-group').length`) > turnsBeforeRestore2);
+  check('restored count shows full cards again', await evalJs(`document.querySelectorAll('.voice-card').length`) >= 1);
+
   // In-app navigation via pushState + popstate (the session is in-memory;
   // a full Page.navigate reload would wipe it, as it would for a real user
   // only on a hard refresh).

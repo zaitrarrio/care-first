@@ -25,10 +25,13 @@
 //   groups into turns without re-deriving anything from text.
 // - A user message starts a new turn, EXCEPT follow-ups that continue
 //   the turn they answer: paging ("next" / "show me a few more"),
-//   "show them" after a count, lookups ("what's the phone number for
-//   the first one?"), call/directions, yes/no at confirmLocation, and
-//   navigation — the engine decides (see useAssistantEngine). A new
-//   search or refinement always starts a new turn.
+//   lookups ("what's the phone number for the first one?"),
+//   call/directions, yes/no at confirmLocation, and navigation — the
+//   engine decides (see useAssistantEngine). "Show them" after a count
+//   is the one exception to the exception: revealing a count's results
+//   starts a NEW search turn (the count turn keeps its summary and
+//   collapses behind "Earlier in this conversation"). A new search or
+//   refinement always starts a new turn.
 // - Ordinal resolution ("call the first one") is against the LATEST
 //   turn's results only.
 // - A turn's results are written once, by the turn that produced them,

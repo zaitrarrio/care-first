@@ -135,9 +135,12 @@ export interface AssistantEngine {
 
 /** Does this intent start a new turn, or continue the latest one?
  * A new search, refinement, count, site question, or bare ZIP starts a
- * new turn; follow-ups that answer the turn on screen (paging, "show
- * them", lookups, call/directions, yes/no at confirmLocation,
- * navigation, language switch) continue it. Returns null to reuse. */
+ * new turn; follow-ups that answer the turn on screen (paging, lookups,
+ * call/directions, yes/no at confirmLocation, navigation, language
+ * switch) continue it. Returns null to reuse. "Show them" is decided
+ * separately in handleUserText: revealing a count's results starts a
+ * NEW search turn (see showResultsNewTurn there), so it is not listed
+ * here as either. */
 function turnKindFor(intent: Intent): TurnKind | null {
   switch (intent.kind) {
     case 'category':
@@ -646,9 +649,22 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     // is pushed after the turn exists, so it attaches to the right one.
     // If no turn exists at all (e.g. the visitor typed on a directory
     // view before ever visiting the guide), start one.
+    // Exception: "show them" after a count REVEALS the count's results
+    // as a NEW search turn. The old rule continued the count turn, so
+    // a whole count -> show -> directions conversation was a single
+    // content turn plus the greeting — the latest two — and the "older
+    // than latest two" disclosure could never appear. The count turn
+    // keeps its summary (set in the count branch below) and collapses
+    // behind "Earlier in this conversation"; the new turn carries the
+    // cards. Only when the current turn has no results yet and a
+    // search is actually ready — otherwise "show them" continues the
+    // turn as before.
     const kind = turnKindFor(intent);
-    if (kind || !cur()) {
-      const turn = createTurn(kind ?? 'other');
+    const showResultsNewTurn = intent.kind === 'command' && intent.command === 'showResults'
+      && cur()?.results == null
+      && resolveNextSearch(getSession().pending, getSession().active, false) !== null;
+    if (kind || showResultsNewTurn || !cur()) {
+      const turn = createTurn(showResultsNewTurn ? 'search' : (kind ?? 'other'));
       const userMsgId = pushSessionMessage('user', text, opts?.transcriptSource);
       updateTurn(turn.id, { userMessageId: userMsgId });
     } else {
@@ -718,6 +734,14 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       pushSessionMessage('guide', ans.text);
       patchCur({
         searchRequest: merged,
+        // The count turn keeps an accurate one-line summary ("2 Dental
+        // near 21044 — earlier search") so that, once "show them"
+        // reveals the results as a NEW turn, this turn collapses behind
+        // "Earlier in this conversation" with a readable line — and
+        // tapping it re-runs the stored search. Real count, real label,
+        // real ZIP, never invented. No summary for a zero count: there
+        // are no cards to restore.
+        summary: total > 0 ? buildTurnSummary(total, label, effectiveZip, langRef.current) : null,
         suggestions: total > 0
           ? [
             { label: langRef.current === 'es' ? 'Muéstrame algunos más' : 'Show me a few more', phrase: langRef.current === 'es' ? 'muéstralos' : 'show them', action: 'showResults' },
@@ -1039,6 +1063,14 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   function onSuggestion(sug: Suggestion) {
     switch (sug.action) {
       case 'showResults': {
+        // Typed and tapped must agree: revealing a count's results
+        // starts a NEW search turn, exactly as typed "show them" does
+        // (see handleUserText) — otherwise the tapped chip would keep
+        // the results in the count turn and the transcript would never
+        // collapse. The chip only exists while no results are shown,
+        // so the guard is nearly always true; it is here so a stray tap
+        // with results already on screen keeps the current behaviour.
+        if (cur()?.results == null) createTurn('search');
         const sess = getSession();
         presentResults(sess.active, stateRef.current.location.geo);
         return;

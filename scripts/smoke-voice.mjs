@@ -182,7 +182,7 @@ try {
   }));
   execSync(`npx tsc -p ${join(outDir5, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
   const i18n = require(join(outDir5, 'i18n.js'));
-  eq('logic version bumped to the unified-conversation round', VOICE_LOGIC_VERSION, '2026-12-06-unified-conversation');
+  eq('logic version bumped to the unified-fixes round', VOICE_LOGIC_VERSION, '2026-12-06-unified-fixes');
   check('starter chips are first-person', QUICK_CHIPS.every((c) => c.labelEn.startsWith('I need ')));
   eq('starter chip "I need a dentist" parses as dental', parseInput('I need a dentist', 'en').search?.categoryId, 'dental');
   eq('starter chip "I need a doctor for a check-up" parses as primary care', parseInput('I need a doctor for a check-up', 'en').search?.categoryId, 'primary-care');
@@ -832,6 +832,35 @@ try {
   check('voice-unavailable Talk treatment exists', cssSrc.includes('.talk-btn-unavailable'));
   check('exactly one Spoken replies toggle survives (the bar Row C one)',
     !guideSrc.includes('spokenRepliesOn') && (allComponents.match(/s\.spokenRepliesOn/g) || []).length === 1);
+
+  // --- Unified fixes (2026-12-06) ---
+  // DEFECT 1: Row A on the voice view scrolled to the latest turn
+  // instead of expanding the sheet, so tapping the bar's top row on
+  // the landing did nothing visible. The sheet must open/close from
+  // Row A on EVERY view, voice included.
+  // DEFECT 2: after count -> "show them" -> directions, nothing ever
+  // collapsed: "show them" continued the count turn (one content turn
+  // + greeting = the latest two, so the "older than latest two"
+  // disclosure could never appear) and the count turn never got a
+  // summary. Revealing a count's results now starts a NEW search turn,
+  // and the count turn keeps an accurate summary.
+  console.log('Unified fixes:');
+  check('Row A toggles the sheet on every view (no voice-view scroll branch)',
+    !barSrc.includes("getElementById('latest-turn')"));
+  check('the sheet renders whenever it is open (not directory-only)',
+    barSrc.includes('{sheetOpen && ('));
+  check('the sheet is never force-closed on entering the voice view',
+    !barSrc.includes('if (isVoiceView) setSheetOpen(false)'));
+  check('Row A reports its expanded state on every view',
+    barSrc.includes('aria-expanded={sheetOpen}'));
+  check('"show them" starts a new search turn when revealing a count (no results yet)',
+    engineSrc.includes('showResultsNewTurn'));
+  check('the count turn keeps an accurate summary when the count is positive',
+    engineSrc.includes('buildTurnSummary(total, label, effectiveZip, langRef.current)'));
+  const showResultsCase = engineSrc.slice(engineSrc.indexOf("case 'showResults'"), engineSrc.indexOf("case 'seeAll'"));
+  check('tapped Show them agrees with typed (new turn when revealing a count)',
+    showResultsCase.includes("createTurn('search')"));
+
   // Per-turn store model (chatSession.ts + motion.ts), compiled as CJS.
   const outDir9 = mkdtempSync(join(tmpdir(), 'turns-smoke-'));
   writeFileSync(join(outDir9, 'tsconfig.json'), JSON.stringify({
@@ -858,6 +887,29 @@ try {
   check('old-turn summary translated', turnStore.buildTurnSummary(3, 'Dental', '21044', 'es') === '3 Dental cerca de 21044 — búsqueda anterior');
   turnStore.resetSession();
   eq('reset clears turns and messages', turnStore.getSession().turns.length + turnStore.getSession().messages.length, 0);
+  // Store-level contract for the three-request flow, as the engine must
+  // now produce it: greeting, count (with an accurate summary), "show
+  // them" as a NEW search turn, directions continuing it. The "older
+  // than latest two" window then yields a disclosure with a readable
+  // summary. (The engine decision itself is covered by the source
+  // checks above and by verify-unified.mjs in a real browser.)
+  turnStore.resetSession();
+  const fixGreeting = turnStore.createTurn('greeting');
+  turnStore.pushSessionMessage('guide', 'Good morning. I am your Care Guide.');
+  const fixCount = turnStore.createTurn('count');
+  turnStore.pushSessionMessage('user', 'how many dentists near 21044?');
+  turnStore.pushSessionMessage('guide', 'I found 2 Dental within 10 miles of Columbia, MD 21044.');
+  turnStore.updateTurn(fixCount.id, { searchRequest: { categoryId: 'dental:All Dental' }, summary: turnStore.buildTurnSummary(2, 'Dental', '21044', 'en') });
+  const fixShow = turnStore.createTurn('search');
+  turnStore.pushSessionMessage('user', 'show them');
+  turnStore.updateTurn(fixShow.id, { results: [{ provider: { npi: '111' } }, { provider: { npi: '222' } }], shown: 2, summary: turnStore.buildTurnSummary(2, 'Dental', '21044', 'en') });
+  turnStore.pushSessionMessage('user', 'directions');
+  turnStore.pushSessionMessage('guide', 'Opening directions.');
+  const fixTurns = turnStore.getSession().turns;
+  eq('three requests produce three turns (show-them splits)', fixTurns.length, 3);
+  eq('older-than-latest-two is non-empty after three requests', fixTurns.slice(0, -2).length, 1);
+  eq('the collapsed count turn carries an accurate summary', fixTurns[1].summary, '2 Dental near 21044 — earlier search');
+  turnStore.resetSession();
   eq('stagger is 0 for the first card', motion.staggerDelayMs(0, true, false), 0);
   eq('stagger is 60ms for the second card of the first set', motion.staggerDelayMs(1, true, false), 60);
   eq('stagger is 120ms for the third card of the first set', motion.staggerDelayMs(2, true, false), 120);

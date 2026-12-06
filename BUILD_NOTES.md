@@ -1346,3 +1346,61 @@ mandatory fixes applied). One voice control, one conversation bar, transcript
   phone after deploy (and a real Live WebSocket, which this VM's egress
   blocks). Also not verified live: the visualViewport keyboard lift on a
   real phone keyboard, and the Talk tap → Live connect path end to end.
+
+## Unified fixes (2026-12-06)
+Two defects found by live checks of the unified conversation, both
+reproduced in headless Chromium (scripts/verify-unified.mjs) before
+fixing. No design change: one Talk control in the bottom bar,
+transcript spine, upward sheet — only the two broken behaviours.
+
+- DEFECT 1 — the sheet did not expand on the landing/voice view.
+  Root cause: ConversationBar deliberately gated the sheet off the
+  voice view — Row A scrolled to the latest turn instead of toggling,
+  the sheet only rendered when `!isVoiceView`, and an effect
+  force-closed it on entering the voice view. The transcript IS the
+  page there, so the sheet looked redundant — but the top row is the
+  one visible control, and tapping it did nothing. Fix: Row A toggles
+  the sheet on EVERY view; the sheet renders whenever open; the
+  force-close effect is replaced by closing the sheet on any view
+  change (a transient overlay dismisses on navigation, which also
+  keeps the existing verify flow's "closed on arrival" expectations).
+  Chevron direction and aria-expanded now follow `sheetOpen` on all
+  views. The sheet on the voice view shows the latest turn and its
+  cards, exactly as on directory views.
+- DEFECT 2 — older turns never collapsed into a summary. Root cause
+  (two parts): (a) "show them" after a count CONTINUED the count turn
+  (turnKindFor returned null for showResults), so a count -> show ->
+  directions conversation was a single content turn plus the greeting
+  — the latest two — and the "older than latest two" disclosure
+  (`turns.slice(0, -2)`) could never be non-empty; (b) the count turn
+  never got a summary (only loadResults sets summaries), so even as a
+  non-latest turn it would show no summary button. Fix: "show them"
+  starts a NEW 'search' turn when the current turn has no results yet
+  and a search is actually ready (showResultsNewTurn in
+  handleUserText; the tapped chip in onSuggestion does the same, so
+  typed and tapped agree — otherwise it continues the turn as
+  before); and the count branch now sets an accurate summary on the
+  count turn when the count is positive
+  (`buildTurnSummary(total, label, effectiveZip, lang)` — real count,
+  real label, real ZIP from the same count, never invented). After
+  count -> show -> directions the turns are [greeting, count, show]:
+  the disclosure "Earlier in this conversation" appears (with the
+  greeting inside) and the count turn shows "2 Dental near 21044 —
+  earlier search", which restores as a NEW turn via its stored
+  searchRequest. Docs in chatSession.ts / turnKindFor updated to the
+  new rule. No change to the windowing itself (latest two turns stay
+  visible; the greeting still occupies a slot — it is what makes the
+  disclosure appear in this flow) and no change to paging, lookups,
+  call/directions, or ordinal resolution, which still continue the
+  turn on screen.
+- Tests: scripts/smoke-voice.mjs gains 7 failing-first source checks
+  (Row A toggles on every view, sheet renders whenever open, no
+  force-close on voice entry, aria-expanded on every view,
+  showResultsNewTurn, count-turn summary, tapped/typed agreement)
+  plus a store-level contract for the three-request turn sequence;
+  scripts/verify-unified.mjs gains a fresh-session browser section
+  (sheet opens/closes from Row A on the voice view; count -> show ->
+  directions yields the disclosure + the accurate "2 Dental near
+  21044" summary + restore appends a new turn).
+- Not verifiable from this VM: live-browser visual proof on a REAL
+  phone viewport and the real iPhone recording round-trip.
