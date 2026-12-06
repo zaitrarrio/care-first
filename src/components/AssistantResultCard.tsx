@@ -11,22 +11,49 @@ import { ENRICHMENTS, isPCP, isVirtual, primarySpecialty } from '../lib/data';
 import { displayName, directionsUrl, telHref, titleCase } from '../lib/format';
 import type { UiStrings } from '../lib/i18n';
 import type { Navigate } from '../App';
+import { enterDelayMs, reducedMotion } from '../lib/motion';
 import { BuildingIcon, PersonIcon, StarIcon } from './icons';
+import { useEffect, useState } from 'react';
 
-export default function AssistantResultCard({ scored, index, speaking, s, navigate }: {
+export default function AssistantResultCard({ scored, index, speaking, highlighted, s, navigate, animateIn, animateIndex, firstSet }: {
   scored: ScoredProvider;
   index: number;
   speaking: boolean;
+  /** A lookup highlighted this card (by NPI) — same calm treatment as
+   * the card being read aloud. */
+  highlighted?: boolean;
   s: UiStrings;
   navigate: Navigate;
+  /** Enter transition (opacity 0 + translateY(12px) -> final, 280ms).
+   * The delay staggers 0/60/120ms capped at three ONLY on the first
+   * result set of the visit; every later set enters together. Under
+   * reduced motion the delay collapses to 0 and the CSS durations
+   * collapse to 0.01ms. Keys are the NPI alone (see callers), so a
+   * refinement that keeps a provider never remounts its card. */
+  animateIn?: boolean;
+  animateIndex?: number;
+  firstSet?: boolean;
 }) {
+  const [entered, setEntered] = useState(!animateIn);
+  useEffect(() => {
+    if (!animateIn) return;
+    const delay = enterDelayMs(animateIndex ?? 0, firstSet ?? false, reducedMotion());
+    const t = setTimeout(() => setEntered(true), delay);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const p = scored.provider;
   const e = ENRICHMENTS[p.npi];
   const ratingLabel = e?.rating
     ? `Rated ${e.rating.average.toFixed(1)} out of 5 from ${e.rating.count} ${e.rating.count === 1 ? 'rating' : 'ratings'}`
     : undefined;
+  const cls = [
+    'voice-card',
+    speaking || highlighted ? 'speaking-now' : '',
+    animateIn && !entered ? 'card-enter' : '',
+  ].filter(Boolean).join(' ');
   return (
-    <li className={speaking ? 'voice-card speaking-now' : 'voice-card'}>
+    <li className={cls}>
       <div className="voice-card-top">
         <span className="pc-mark voice-photo" aria-hidden="true">
           {p.type === 'INDIVIDUAL' ? <PersonIcon size={20} /> : <BuildingIcon size={20} />}

@@ -182,7 +182,7 @@ try {
   }));
   execSync(`npx tsc -p ${join(outDir5, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
   const i18n = require(join(outDir5, 'i18n.js'));
-  eq('logic version bumped to the mediarecorder-fallback round', VOICE_LOGIC_VERSION, '2026-12-06-mediarecorder-fallback');
+  eq('logic version bumped to the unified-conversation round', VOICE_LOGIC_VERSION, '2026-12-06-unified-conversation');
   check('starter chips are first-person', QUICK_CHIPS.every((c) => c.labelEn.startsWith('I need ')));
   eq('starter chip "I need a dentist" parses as dental', parseInput('I need a dentist', 'en').search?.categoryId, 'dental');
   eq('starter chip "I need a doctor for a check-up" parses as primary care', parseInput('I need a doctor for a check-up', 'en').search?.categoryId, 'primary-care');
@@ -203,9 +203,9 @@ try {
   check('scope footnote keeps the honest data anchors', /5,641/.test(enStrings.scopeFootnote) && /2026-09-22/.test(enStrings.scopeFootnote) && /guest/i.test(enStrings.scopeFootnote));
   eq('eyebrow names personal care', enStrings.eyebrow, 'Personal care, close to home');
   check('eyebrow translated', esStrings.eyebrow === 'Atención personal, cerca de casa');
-  eq('empty peek preview is short and static', enStrings.peekPreviewEmpty, 'Here to help');
-  check('empty peek preview translated', esStrings.peekPreviewEmpty === 'Aquí para ayudarte');
-  check('peek preview is short enough not to truncate', enStrings.peekPreviewEmpty.length <= 40 && esStrings.peekPreviewEmpty.length <= 45);
+  eq('bar empty preview is short and static', enStrings.hereToHelp, 'Here to help');
+  check('bar empty preview translated', esStrings.hereToHelp === 'Aquí para ayudarte');
+  check('bar empty preview is short enough not to truncate', enStrings.hereToHelp.length <= 40 && esStrings.hereToHelp.length <= 45);
   // Hero photo is self-hosted and web-sized; the headshot-style portrait
   // was deleted in the imagery-fixes round (read as a specific provider).
   const heroPath = join(root, 'public/images', 'hero-care.jpg');
@@ -674,8 +674,8 @@ try {
   check('engine opens the Live session speak-only in fallback mode', engineSrc.includes('enableCapture: micSupported'));
   check('fallback recording connects Live for spoken replies', engineSrc.includes('if (!live.connected) void live.connect();'));
   check('fallback statuses never drive the mic', engineSrc.includes("if (voicePathRef.current === 'record') return;"));
-  check('voiceAvailable gates the always-on can\'t-listen line',
-    readFileSync(join(root, 'src/components/VoiceGuide.tsx'), 'utf8').includes('!engine.voiceAvailable'));
+  check('voiceAvailable gates the bar\'s noMicSupport note in Row C',
+    readFileSync(join(root, 'src/components/ConversationBar.tsx'), 'utf8').includes('!engine.voiceAvailable'));
   const talkSrc = readFileSync(join(root, 'src/components/TalkButton.tsx'), 'utf8');
   check('transcribing state has a label and status', talkSrc.includes("case 'transcribing'"));
   check('transcribing disables the Talk button', talkSrc.includes("mic === 'transcribing'"));
@@ -748,9 +748,11 @@ try {
   check('hero photo container has a warm tint while loading',
     cssSrc.includes('.hero-photo { margin: 0; border-radius: 16px; overflow: hidden; aspect-ratio: 4 / 3; box-shadow: var(--shadow-sm); border: 1px solid var(--border); background: #e9e2d3; }'));
   const i18nSrc = readFileSync(join(root, 'src/lib/i18n.ts'), 'utf8');
-  const peekPreviews = [...i18nSrc.matchAll(/peekPreviewEmpty: '([^']+)'/g)].map((m) => m[1]);
-  eq('peek empty preview exists in both languages', peekPreviews.length, 2);
-  check('peek empty preview is short enough to fit the pill (<= 20 chars)', peekPreviews.every((p) => p.length <= 20), `(${peekPreviews.join(' / ')})`);
+  // The dock peek is gone: Row A of the single bar shows the last guide
+  // line, or the short static line when there is no conversation yet.
+  eq('bar empty preview is short and static', enStrings.hereToHelp, 'Here to help');
+  check('bar empty preview translated', esStrings.hereToHelp === 'Aquí para ayudarte');
+  check('bar empty preview is short enough not to truncate', enStrings.hereToHelp.length <= 20 && esStrings.hereToHelp.length <= 20);
   const guideSrc = readFileSync(join(root, 'src/components/VoiceGuide.tsx'), 'utf8');
   check('landing has a category-shortcut strip', guideSrc.includes('voice-categories') && guideSrc.includes('BROWSE_CATEGORIES'));
   check('category strip reuses the directory mapping', guideSrc.includes("searchRequestToDirectory({ categoryId: c.id }, 'list')"));
@@ -760,9 +762,11 @@ try {
   // The Talk button was hidden behind the collapsed composer on the
   // landing (and behind the peek in the dock): first paint showed only
   // a "Voice on" toggle and a text placeholder, so visitors looking for
-  // voice had no reason to tap anything. Now Talk is on first paint in
-  // both, the toggle is renamed to what it does (spoken replies), and
-  // the "can't listen" note surfaces next to the button on tap.
+  // voice had no reason to tap anything. The 2026-12-06-unified-
+  // conversation round replaces both with ONE bar owned by App.tsx:
+  // Talk is on first paint everywhere, the toggle is renamed to what
+  // it does (spoken replies), and the "can't listen" note lives in
+  // the bar's Row C.
   console.log('Voice discoverability:');
   check('spoken-replies toggle renamed in both languages',
     enStrings.spokenRepliesOn === 'Spoken replies on' && enStrings.spokenRepliesOff === 'Spoken replies off'
@@ -771,22 +775,129 @@ try {
     !i18nSrc.includes('Voice on') && !i18nSrc.includes('Voice off') && !i18nSrc.includes('voiceOn:') && !i18nSrc.includes('voiceOff:'));
   check('toggle rename carries no microphone word',
     !/microphone/i.test(enStrings.spokenRepliesOn) && !/microphone/i.test(enStrings.spokenRepliesOff));
-  check('landing collapsed composer carries Talk on first paint',
-    guideSrc.includes('composer-collapsed-row')
-    && (guideSrc.match(/<TalkButton mic=\{engine\.mic\} s=\{s\} onTap=\{engine\.onMicTap\} \/>/g) || []).length >= 2);
-  check('landing surfaces the mic note in the sticky dock, not the transcript flow',
-    guideSrc.includes('voice-note composer-note') && !guideSrc.includes('<p className="voice-note" role="status">{engine.micNote}</p>'));
-  check('landing toggle uses the renamed strings',
-    guideSrc.includes('s.spokenRepliesOn') && guideSrc.includes('s.spokenRepliesOff') && !guideSrc.includes('s.voiceOn'));
-  const dockSrc = readFileSync(join(root, 'src/components/AssistantDock.tsx'), 'utf8');
-  check('dock closed state carries Talk above the peek',
-    dockSrc.includes('assistant-dock-closed') && dockSrc.includes('openPanelAndTalk'));
-  check('dock closed stack surfaces the mic note',
-    (dockSrc.match(/\{engine\.micNote && \(/g) || []).length >= 2);
-  check('dock toggle uses the renamed strings',
-    dockSrc.includes('s.spokenRepliesOn') && dockSrc.includes('s.spokenRepliesOff') && !dockSrc.includes('s.voiceOn'));
-  check('collapsed row and dock stack have CSS',
-    cssSrc.includes('.composer-collapsed-row { display: flex;') && cssSrc.includes('.assistant-dock-closed {') && cssSrc.includes('position: fixed; right: 20px; bottom: 20px;'));
+  const barSrc = readFileSync(join(root, 'src/components/ConversationBar.tsx'), 'utf8');
+  check('the bar carries Talk on first paint (one mount, in the bar)',
+    barSrc.includes('<TalkButton mic={engine.mic} s={s} onTap={engine.onMicTap}'));
+  check('the bar surfaces the mic note in Row C, not in a transcript flow',
+    barSrc.includes('engine.micNote') && barSrc.includes('s.noMicSupport'));
+  check('the bar toggle uses the renamed strings + the person-worded label',
+    barSrc.includes('s.spokenRepliesOn') && barSrc.includes('s.spokenRepliesOff') && barSrc.includes('s.readAloud') && !barSrc.includes('s.voiceOn'));
+  check('the bar has the single-bar CSS',
+    cssSrc.includes('.conv-bar {') && cssSrc.includes('.conv-row-b { display: flex;'));
+  check('the collapsed composer and the dock are gone from the CSS',
+    !cssSrc.includes('.composer-collapsed-row') && !cssSrc.includes('.assistant-dock-closed') && !cssSrc.includes('.assistant-panel {'));
+
+  // --- Unified conversation (2026-12-06) ---
+  // ONE bar (App-level, every view), engine lifted to App, per-turn
+  // store model, transcript + cards on the page, bottom-anchored sheet
+  // on directory views, transitions-only motion.
+  console.log('Unified conversation:');
+  check('AssistantDock.tsx is deleted', !existsSync(join(root, 'src/components/AssistantDock.tsx')));
+  const appSrc = readFileSync(join(root, 'src/App.tsx'), 'utf8');
+  check('App renders exactly one conversation bar', (appSrc.match(/<ConversationBar/g) || []).length === 1);
+  check('App never renders the dock', !appSrc.includes('AssistantDock'));
+  check('App has no Back to Care Guide bar (Row A + sheet link cover it)', !appSrc.includes('back-to-guide-bar') && !appSrc.includes('Back to Care Guide'));
+  check('App owns the engine (lifted, one session for the visit)', appSrc.includes('useAssistantEngine({ providers, state, navigate'));
+  check('App navigation cancels speech/fallback first', appSrc.includes('cancelForNavigation()'));
+  check('App gives the root bottom padding from the measured bar', appSrc.includes('barRef') && appSrc.includes('paddingBottom'));
+  const allComponents = ['VoiceGuide.tsx', 'ConversationBar.tsx', 'AssistantResultCard.tsx', 'TalkButton.tsx', 'Header.tsx', 'Footer.tsx', 'Home.tsx', 'Results.tsx', 'Profile.tsx']
+    .map((f) => readFileSync(join(root, 'src/components', f), 'utf8')).join('\n');
+  eq('exactly one TalkButton mount in the whole app', (allComponents.match(/<TalkButton/g) || []).length, 1);
+  check('VoiceGuide mounts no Talk button', !guideSrc.includes('<TalkButton'));
+  check('the sheet mounts no second Talk button', (barSrc.match(/<TalkButton/g) || []).length === 1);
+  check('VoiceGuide has no composer of any kind', !guideSrc.includes('composer') && !guideSrc.includes('Composer'));
+  check('VoiceGuide renders turns with summaries + earlier disclosure',
+    guideSrc.includes('turn-summary') && guideSrc.includes('earlier-disclosure') && guideSrc.includes('restoreTurn'));
+  check('VoiceGuide keys cards by NPI alone (never remount an unchanged provider)',
+    guideSrc.includes('key={r.provider.npi}'));
+  check('the sheet never auto-opens (only the Row A toggle opens it)',
+    barSrc.includes('useState(false)') && !barSrc.includes('setSheetOpen(true)'));
+  check('the sheet links to the whole conversation + Start over',
+    barSrc.includes('s.seeWholeConversation') && barSrc.includes('s.startOver'));
+  check('the sheet is text-only on profile views, with Show these providers',
+    barSrc.includes('isProfileView') && barSrc.includes('s.showTheseProviders'));
+  check('the sheet shows the latest turn only', barSrc.includes('latestTurn(session)'));
+  check('Row A shows an unread indicator for a reply that landed while closed',
+    barSrc.includes('s.newReply') && barSrc.includes('conv-unread'));
+  check('Row C shows the spoken-off idle line when replies are off',
+    barSrc.includes('s.spokenOffIdle'));
+  check('Row C distinguishes a fallback recording', barSrc.includes('s.recordingStatus'));
+  check('Send is secondary, never a second accent-filled button',
+    barSrc.includes('btn btn-secondary conv-send'));
+  check('the bar lifts with visualViewport (single App-level implementation)',
+    barSrc.includes('visualViewport'));
+  check('print CSS hides the bar and the sheet', cssSrc.includes('.conv-bar-wrap { display: none !important; }'));
+  check('zero CSS keyframe animation', !cssSrc.includes('@keyframes'));
+  check('card enter transition uses the reviewed easing', cssSrc.includes('cubic-bezier(0.22, 1, 0.36, 1)'));
+  check('voice-unavailable Talk treatment exists', cssSrc.includes('.talk-btn-unavailable'));
+  check('exactly one Spoken replies toggle survives (the bar Row C one)',
+    !guideSrc.includes('spokenRepliesOn') && (allComponents.match(/s\.spokenRepliesOn/g) || []).length === 1);
+  // Per-turn store model (chatSession.ts + motion.ts), compiled as CJS.
+  const outDir9 = mkdtempSync(join(tmpdir(), 'turns-smoke-'));
+  writeFileSync(join(outDir9, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { module: 'commonjs', target: 'es2022', skipLibCheck: true, strict: true, outDir: outDir9, rootDir: join(root, 'src/lib') },
+    files: [join(root, 'src/lib/chatSession.ts'), join(root, 'src/lib/motion.ts')],
+  }));
+  execSync(`npx tsc -p ${join(outDir9, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
+  const turnStore = require(join(outDir9, 'chatSession.js'));
+  const motion = require(join(outDir9, 'motion.js'));
+  eq('fresh session has no turns', turnStore.getSession().turns.length, 0);
+  const gTurn = turnStore.createTurn('greeting');
+  turnStore.pushSessionMessage('guide', 'Good morning. I am your Care Guide.');
+  eq('greeting message attaches to the greeting turn', turnStore.getSession().messages[0].turnId, gTurn.id);
+  const sTurn = turnStore.createTurn('search');
+  const userId = turnStore.pushSessionMessage('user', 'I need a dentist');
+  turnStore.updateTurn(sTurn.id, { userMessageId: userId, results: [{ provider: { npi: '111' } }], shown: 1, summary: '1 Dental near 21044 — earlier search' });
+  eq('latest turn is the search turn', turnStore.latestTurn(turnStore.getSession()).id, sTurn.id);
+  eq('second turn carries its own results', turnStore.latestTurn(turnStore.getSession()).results.length, 1);
+  eq('first turn kept no results (history unmutated)', turnStore.getSession().turns[0].results, null);
+  const sTurn2 = turnStore.createTurn('search');
+  turnStore.updateTurn(sTurn2.id, { results: [{ provider: { npi: '222' } }], shown: 1 });
+  eq('a new turn replaces the active set without touching the old one', turnStore.getSession().turns[1].results[0].provider.npi, '111');
+  eq('old-turn summary drops the word replaced', turnStore.buildTurnSummary(3, 'Dental', '21044', 'en'), '3 Dental near 21044 — earlier search');
+  check('old-turn summary translated', turnStore.buildTurnSummary(3, 'Dental', '21044', 'es') === '3 Dental cerca de 21044 — búsqueda anterior');
+  turnStore.resetSession();
+  eq('reset clears turns and messages', turnStore.getSession().turns.length + turnStore.getSession().messages.length, 0);
+  eq('stagger is 0 for the first card', motion.staggerDelayMs(0, true, false), 0);
+  eq('stagger is 60ms for the second card of the first set', motion.staggerDelayMs(1, true, false), 60);
+  eq('stagger is 120ms for the third card of the first set', motion.staggerDelayMs(2, true, false), 120);
+  eq('stagger caps at three (no 180ms)', motion.staggerDelayMs(5, true, false), 120);
+  eq('no stagger on later sets', motion.staggerDelayMs(1, false, false), 0);
+  eq('reduced motion collapses the stagger timer', motion.staggerDelayMs(2, true, true), 0);
+  rmSync(outDir9, { recursive: true, force: true });
+  // Engine-lift guardrails (source-level: the hook itself is React).
+  const engineSrc2 = readFileSync(join(root, 'src/lib/useAssistantEngine.ts'), 'utf8');
+  check('engine tracks the spoken card by NPI, never by index',
+    engineSrc2.includes('speakingCardNpi') && !engineSrc2.includes('speakingCard ==='));
+  check('engine cancels speech + fallback on navigation', engineSrc2.includes('cancelForNavigation') && engineSrc2.includes('navGenRef'));
+  check('speech side-effects are gated on the navigation generation',
+    engineSrc2.includes('navGenRef.current === gen'));
+  check('greeting fires only on the voice view after providers load',
+    engineSrc2.includes("state.view !== 'voice'") && engineSrc2.includes('!providers'));
+  check('language re-greet does not fire over directory views',
+    engineSrc2.includes("stateRef.current.view !== 'voice'"));
+  check('old-turn restore re-runs as a new turn', engineSrc2.includes('restoreTurn') && engineSrc2.includes("createTurn('search')"));
+  check('fallback recording is abortable on navigation',
+    engineSrc2.includes('AbortController') && engineSrc2.includes('fallbackGenRef'));
+  check('start over fully resets the live session', engineSrc2.includes('liveRef.current?.disconnect()') && engineSrc2.includes('cancelFallback()'));
+  check('bar input is never auto-focused on navigation (tap only)',
+    engineSrc2.includes('inputRef.current?.focus()') && !engineSrc2.includes('composerOpen'));
+  check('new bar strings exist in both languages, warm, no microphone word',
+    enStrings.spokenOffIdle === 'Spoken replies off — I’ll answer in writing'
+    && enStrings.readAloud === 'I’ll read replies out loud'
+    && enStrings.recordingStatus === 'Recording — tap to stop'
+    && enStrings.newReply === 'New reply'
+    && enStrings.seeWholeConversation === 'See the whole conversation'
+    && enStrings.showTheseProviders === 'Show these providers'
+    && enStrings.earlierConversation === 'Earlier in this conversation'
+    && esStrings.spokenOffIdle === 'Respuestas habladas desactivadas — responderé por escrito'
+    && esStrings.readAloud === 'Leeré las respuestas en voz alta'
+    && esStrings.recordingStatus === 'Grabando — toca para parar'
+    && !/microphone/i.test(enStrings.spokenOffIdle + enStrings.readAloud + enStrings.recordingStatus + enStrings.newReply));
+  const talkSrc2 = readFileSync(join(root, 'src/components/TalkButton.tsx'), 'utf8');
+  check('TalkButton is button-only (no status line of its own)', !talkSrc2.includes('talk-status') && talkSrc2.includes("case 'transcribing'"));
+  check('transcribing disables the Talk button', talkSrc2.includes("mic === 'transcribing'"));
+  check('voice-unavailable Talk renders disabled and secondary', talkSrc2.includes('talk-btn-unavailable') && talkSrc2.includes('unavailable'));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

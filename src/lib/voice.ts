@@ -185,7 +185,7 @@ const LANGUAGES: { re: RegExp; language: string }[] = [
 
 /** Voice-flow logic version — rendered as a data attribute on the guide so
  * a deployed bundle can be checked for this fix set. */
-export const VOICE_LOGIC_VERSION = '2026-12-06-mediarecorder-fallback';
+export const VOICE_LOGIC_VERSION = '2026-12-06-unified-conversation';
 
 /** Merge a guide turn's search into the pending/active search. A turn with
  * no search of its own (e.g. a bare "yes" at confirmLocation) still yields

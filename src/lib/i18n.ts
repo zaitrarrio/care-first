@@ -14,6 +14,15 @@ export interface UiStrings {
   speakingStatus: string;
   idleStatus: string;
   connectingStatus: string;
+  spokenOffIdle: string;
+  readAloud: string;
+  toggleOn: string;
+  toggleOff: string;
+  recordingStatus: string;
+  newReply: string;
+  seeWholeConversation: string;
+  showTheseProviders: string;
+  earlierConversation: string;
   hearingNow: string;
   voiceNeedsSetup: string;
   voiceError: string;
@@ -38,7 +47,6 @@ export interface UiStrings {
   showing: (from: number, to: number, total: number) => string;
   noMicSupport: string;
   micDenied: string;
-  tryTyping: string;
   yourLocation: string;
   changeLocation: string;
   beFirstReview: string;
@@ -47,22 +55,16 @@ export interface UiStrings {
   call: string;
   viewProfile: string;
   milesAway: (d: number) => string;
-  backToGuide: string;
   guideName: string;
   hereToHelp: string;
   taskHeading: string;
   eyebrow: string;
-  peekPreviewEmpty: string;
   browseByCategory: string;
-  askGuide: string;
-  closeChat: string;
   seeAllResults: string;
   emptyTitle: string;
   emptyBody: string;
   lookFarther: string;
   trySomethingElse: string;
-  chatWithGuide: string;
-  continueChatting: string;
   scopeFootnote: string;
   yourPrimaryCare: string;
 }
@@ -78,6 +80,15 @@ export const STRINGS: Record<Lang, UiStrings> = {
     speakingStatus: 'I’m reading the results out for you',
     idleStatus: 'Talk out loud, or type below — either works',
     connectingStatus: 'Connecting…',
+    spokenOffIdle: 'Spoken replies off — I’ll answer in writing',
+    readAloud: 'I’ll read replies out loud',
+    toggleOn: 'On',
+    toggleOff: 'Off',
+    recordingStatus: 'Recording — tap to stop',
+    newReply: 'New reply',
+    seeWholeConversation: 'See the whole conversation',
+    showTheseProviders: 'Show these providers',
+    earlierConversation: 'Earlier in this conversation',
     hearingNow: 'Hearing you now',
     voiceNeedsSetup: 'Voice isn\'t set up yet — the guide can\'t listen right now, but you can still type or tap and everything works the same way.',
     voiceError: 'The voice connection dropped. You can still type or tap — or tap Talk out loud to try again.',
@@ -102,7 +113,6 @@ export const STRINGS: Record<Lang, UiStrings> = {
     showing: (from, to, total) => `Showing ${from}–${to} of ${total}`,
     noMicSupport: 'This browser can\'t listen, but you can still type or tap — everything works the same way.',
     micDenied: 'I can\'t hear you — microphone access is off. You can type instead, or allow the microphone and try again.',
-    tryTyping: 'Type or tap instead',
     yourLocation: 'Your location',
     changeLocation: 'Change',
     beFirstReview: 'Be the First to Review',
@@ -111,22 +121,16 @@ export const STRINGS: Record<Lang, UiStrings> = {
     call: 'Call',
     viewProfile: 'View profile',
     milesAway: (d) => `${d.toFixed(1)} mi away`,
-    backToGuide: 'Back to Care Guide',
     guideName: 'Care Guide',
     hereToHelp: 'Here to help',
     taskHeading: 'Find the right care, close to home',
     eyebrow: 'Personal care, close to home',
-    peekPreviewEmpty: 'Here to help',
     browseByCategory: 'Find care by category',
-    askGuide: 'Ask Care Guide',
-    closeChat: 'Close chat',
     seeAllResults: 'See all in the directory',
     emptyTitle: 'Nothing turned up nearby',
     emptyBody: 'Try searching farther out, or tell me a different kind of care.',
     lookFarther: 'Look farther out',
     trySomethingElse: 'Try something else',
-    chatWithGuide: 'Start a chat',
-    continueChatting: 'Continue',
     scopeFootnote: 'I can see individual-market plan data for Howard County and nearby — 5,641 providers in 18 ZIP codes, last updated 2026-09-22. As a guest, I can\'t check whether someone is in-network for your plan.',
     yourPrimaryCare: 'Your primary care doctor',
   },
@@ -140,6 +144,15 @@ export const STRINGS: Record<Lang, UiStrings> = {
     speakingStatus: 'Te leo los resultados en voz alta',
     idleStatus: 'Habla en voz alta o escribe abajo — como prefieras',
     connectingStatus: 'Conectando…',
+    spokenOffIdle: 'Respuestas habladas desactivadas — responderé por escrito',
+    readAloud: 'Leeré las respuestas en voz alta',
+    toggleOn: 'Sí',
+    toggleOff: 'No',
+    recordingStatus: 'Grabando — toca para parar',
+    newReply: 'Nueva respuesta',
+    seeWholeConversation: 'Ver toda la conversación',
+    showTheseProviders: 'Ver estos proveedores',
+    earlierConversation: 'Antes en esta conversación',
     hearingNow: 'Te escucho',
     voiceNeedsSetup: 'La voz aún no está configurada — la guía no puede escucharte ahora, pero puedes escribir o tocar y todo funciona igual.',
     voiceError: 'Se perdió la conexión de voz. Puedes escribir o tocar — o tocar Hablar en voz alta para intentarlo de nuevo.',
@@ -164,7 +177,6 @@ export const STRINGS: Record<Lang, UiStrings> = {
     showing: (from, to, total) => `Mostrando ${from}–${to} de ${total}`,
     noMicSupport: 'Este navegador no puede escuchar, pero puedes escribir o tocar — todo funciona igual.',
     micDenied: 'No puedo escucharte — el micrófono está desactivado. Puedes escribir, o permitir el micrófono e intentarlo de nuevo.',
-    tryTyping: 'Escribe o toca',
     yourLocation: 'Tu ubicación',
     changeLocation: 'Cambiar',
     beFirstReview: 'Sé el primero en opinar',
@@ -173,22 +185,16 @@ export const STRINGS: Record<Lang, UiStrings> = {
     call: 'Llamar',
     viewProfile: 'Ver perfil',
     milesAway: (d) => `a ${d.toFixed(1)} mi`,
-    backToGuide: 'Volver a tu guía',
     guideName: 'Guía de cuidado',
     hereToHelp: 'Aquí para ayudarte',
     taskHeading: 'Encuentra la atención adecuada, cerca de casa',
     eyebrow: 'Atención personal, cerca de casa',
-    peekPreviewEmpty: 'Aquí para ayudarte',
     browseByCategory: 'Buscar atención por categoría',
-    askGuide: 'Pregunta a tu guía',
-    closeChat: 'Cerrar chat',
     seeAllResults: 'Ver todos en el directorio',
     emptyTitle: 'No encontré nada por aquí',
     emptyBody: 'Prueba buscar más lejos, o dime otro tipo de atención.',
     lookFarther: 'Buscar más lejos',
     trySomethingElse: 'Probar otra cosa',
-    chatWithGuide: 'Empezar un chat',
-    continueChatting: 'Continuar',
     scopeFootnote: 'Puedo ver los datos del plan individual para el condado de Howard y alrededores — 5,641 proveedores en 18 códigos postales, actualizados el 2026-09-22. Como invitado, no puedo verificar si alguien está dentro de la red de tu plan.',
     yourPrimaryCare: 'Tu médico de cabecera',
   },

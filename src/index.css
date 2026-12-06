@@ -51,13 +51,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 /* Two-layer focus on blue surfaces: white outline + ink shadow. */
 .btn-primary:focus-visible, .view-toggle button.active:focus-visible,
-.lang-btn.active:focus-visible, .assistant-peek:focus-visible,
+.lang-btn.active:focus-visible, .conv-row-a:focus-visible,
 .talk-btn:focus-visible {
   outline: 3px solid #fff;
   box-shadow: 0 0 0 5px var(--ink);
 }
 ::placeholder { color: var(--placeholder); opacity: 1; }
-.app { min-height: 100vh; display: flex; flex-direction: column; }
+.app { min-height: 100vh; display: flex; flex-direction: column; padding-bottom: 192px; }
 main { flex: 1; }
 h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap: anywhere; }
 
@@ -105,7 +105,6 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 .menu-item { display: block; width: 100%; text-align: left; background: none; border: none; padding: 12px 10px; border-radius: 8px; font-size: 16px; }
 .menu-item:hover, .menu-item.active { background: var(--soft); }
 
-.back-to-guide-bar { max-width: 960px; margin: 0 auto; padding: 14px 20px 0; width: 100%; }
 
 /* Notice / error bars */
 .notice-bar { background: #fff8e1; border-bottom: 1px solid #eadfae; padding: 12px 20px; display: flex; justify-content: space-between; gap: 12px; font-size: 15px; align-items: center; }
@@ -278,7 +277,7 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 .leaflet-map { height: 480px; width: 100%; }
 .leaflet-control-zoom a { width: 44px !important; height: 44px !important; line-height: 44px !important; }
 .map-pin .pin-hit { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; background: transparent; }
-.map-pin .pin-num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(27, 42, 58, 0.25); }
+.map-pin .pin-num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(27, 42, 58, 0.25); }
 .map-list { margin-top: 14px; }
 .map-list-row { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; font-size: 15px; }
 
@@ -388,16 +387,17 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 .zip-input { width: 120px; padding: 12px; }
 
 .voice-chat { display: flex; flex-direction: column; gap: 12px; }
-.bubble { max-width: 88%; padding: 14px 18px; border-radius: 14px; font-size: 18px; line-height: 1.65; }
+.bubble { max-width: 88%; padding: 14px 18px; border-radius: 14px; font-size: 18px; line-height: 1.65; transition: opacity 220ms ease, transform 220ms ease; }
+.bubble-enter { opacity: 0; transform: translateY(8px); }
 .bubble p { margin: 0; }
 .bubble-guide { background: #fff; border: 1px solid var(--border); border-bottom-left-radius: 4px; align-self: flex-start; box-shadow: var(--shadow-sm); }
 .bubble-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .bubble-name { font-size: 13px; font-weight: 600; color: var(--muted); }
 .bubble-user { background: var(--accent); color: #fff; border-bottom-right-radius: 4px; align-self: flex-end; }
-.bubble-interim { background: var(--soft); border: 1px dashed var(--input-border); color: var(--muted); align-self: flex-start; font-style: italic; }
+.bubble-interim { background: var(--soft); border: 1px dashed var(--input-border); color: var(--muted); align-self: flex-start; font-style: italic; transition: opacity 140ms ease; }
+.bubble-interim.interim-enter { opacity: 0; }
 
-.voice-note { background: var(--soft); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; font-size: 15px; margin: 0; }
-.voice-note.voice-notice-inline { margin: 0 0 12px; }
+.voice-notice-inline { margin: 0 0 12px; }
 
 /* The Talk button — one rectangular button, 56px tall, 10px radius.
    Bars are static; only a 140ms opacity/background transition on change. */
@@ -412,47 +412,19 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 }
 .talk-btn:hover { background: var(--accent-dark); }
 .talk-btn:disabled { background: var(--muted); color: #fff; cursor: wait; }
-.talk-status { font-size: 15px; color: var(--ink); margin: 0; text-align: center; line-height: 1.55; }
+.talk-btn-unavailable { background: #fff !important; color: var(--accent-dark) !important; border: 1px solid var(--input-border); cursor: not-allowed; }
 
 .voice-chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .chip { background: #fff; border: 1px solid var(--input-border); color: var(--accent-dark); border-radius: 999px; padding: 12px 20px; font-size: 16px; font-weight: 600; box-shadow: var(--shadow-sm); transition: background-color 140ms ease; min-height: 44px; }
 .chip:hover { background: var(--soft); }
 
-/* Composer: lives at the end of the transcript, plus a collapsed bar
-   that sticks to the bottom and expands on focus/tap. The collapsed bar
-   is a row — Talk beside the text placeholder — so voice is visible on
-   first paint; the placeholder truncates, and tapping it expands the
-   full composer. */
-.composer-dock { position: sticky; bottom: 12px; z-index: 30; }
-/* Tap feedback pinned to the sticky dock, directly above the Talk
-   button: on an unsupported browser the "can't listen" note is
-   impossible to miss after tapping, wherever the transcript has
-   scrolled to. */
-.composer-note { margin: 0 0 10px; }
-.composer-collapsed-row { display: flex; gap: 10px; align-items: stretch; }
-.composer-collapsed-row .composer-talk { flex-shrink: 0; }
-.composer-collapsed-row .composer-collapsed { flex: 1; width: auto; min-width: 0; height: 56px; min-height: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-collapsed {
-  width: 100%; height: 48px; min-height: 48px; display: flex; align-items: center;
-  background: #fff; border: 1px solid var(--input-border); border-radius: 10px;
-  padding: 0 16px; font-size: 16px; color: var(--placeholder); text-align: left;
-  box-shadow: var(--shadow-sm);
-}
-.composer-full { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); }
-.composer-row { display: flex; gap: 10px; align-items: stretch; }
-.composer-row .voice-input { flex: 1; }
-.composer-talk { flex-shrink: 0; }
-.composer-talk .talk-wrap { height: 100%; }
-.composer-talk .talk-btn { width: auto; height: 100%; min-height: 56px; }
-.composer-talk .talk-status { display: none; }
-.voice-input-row { display: flex; gap: 10px; }
-.voice-input { flex: 1; border-radius: 10px; padding: 14px 20px; font-size: 16px; }
 .scope-footnote { font-size: 13px; color: var(--muted); line-height: 1.55; margin: 0; }
 
 .voice-results { background: transparent; }
 .results-quiet { font-size: 15px; color: var(--muted); margin: 0 0 12px; }
 .voice-card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
-.voice-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 22px; box-shadow: var(--shadow-sm); }
+.voice-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 22px; box-shadow: var(--shadow-sm); transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), transform 280ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease, box-shadow 140ms ease; }
+.voice-card.card-enter { opacity: 0; transform: translateY(12px); }
 .voice-card.speaking-now { border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint), var(--shadow); }
 .voice-card-top { display: flex; gap: 16px; align-items: flex-start; }
 .voice-photo { width: 56px; height: 56px; min-width: 56px; }
@@ -461,71 +433,85 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 .chip-suggested { border-color: var(--accent); background: var(--tint); }
 .voice-followups { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
 .voice-refine-chips { justify-content: flex-start; margin-top: 14px; }
+.turn-group { display: flex; flex-direction: column; gap: 12px; }
+.earlier-disclosure { display: flex; flex-direction: column; gap: 12px; }
+.earlier-disclosure > summary { cursor: pointer; color: var(--accent-dark); font-weight: 600; padding: 10px 0; font-size: 15px; }
+.turn-summary { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; font-size: 15px; color: var(--accent-dark); font-weight: 600; display: inline-flex; gap: 6px; align-items: center; text-align: left; box-shadow: var(--shadow-sm); }
+.turn-summary:hover { border-color: var(--accent); }
+.turn-summary svg { color: var(--accent); flex-shrink: 0; }
+
 .voice-footer-actions { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; justify-content: center; padding-top: 8px; }
 
-/* ============ Assistant dock (classic views) ============ */
-/* The closed state is a visible peek card, not a floating glyph button.
-   Grid with three fixed columns (pebble / body / action) and minmax(0, 1fr)
-   on the body: the name and preview always truncate with an ellipsis and
-   can never squeeze to zero and paint over the action label, and the
-   action label itself is short ("Start a chat" / "Continue") so the body
-   always keeps real width. */
-/* The closed dock is a stack — Talk above the peek card — so voice is
-   visible on first paint on the directory views too. The fixed
-   positioning lives on the stack; the peek card itself is static inside
-   it. */
-.assistant-dock-closed {
-  position: fixed; right: 20px; bottom: 20px; z-index: 80;
-  width: 340px; max-width: calc(100vw - 24px);
-  display: flex; flex-direction: column; gap: 10px;
+/* ============ One conversation bar (every view) ============ */
+/* Single centred bar, max-width equal to the conversation column
+   (1120px), identical geometry on all views; phones full-width minus
+   12px margins. The wrapper is pointer-events:none so it never blocks
+   the page except where the bar/sheet themselves sit. */
+.conv-bar-wrap {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 80;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  padding: 0 12px 12px; pointer-events: none;
+  transition: transform 140ms ease;
 }
-.assistant-dock-closed .assistant-talk { flex: none; }
-.assistant-peek {
+.conv-bar, .conversation-sheet { pointer-events: auto; }
+.conv-bar {
+  width: 100%; max-width: 1120px;
   background: #fff; border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: var(--shadow); padding: 14px 16px;
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left;
-  font-family: inherit; color: inherit; overflow: hidden;
+  box-shadow: var(--shadow); padding: 8px 12px 10px;
+  display: flex; flex-direction: column; gap: 6px;
 }
-.assistant-peek:hover { border-color: var(--accent); }
-.peek-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
-.peek-name { font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.peek-preview { font-size: 15px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.peek-action { font-size: 15px; font-weight: 600; color: var(--accent-dark); white-space: nowrap; flex-shrink: 0; }
-.assistant-panel {
-  position: fixed; right: 20px; bottom: 96px; z-index: 80;
-  width: min(430px, calc(100vw - 24px));
-  height: min(600px, calc(100vh - 140px));
+/* Row A: identity + sheet trigger. The preview truncates with an
+   ellipsis and can never squeeze the chevron out. */
+.conv-row-a {
+  background: none; border: none; text-align: left; padding: 6px 4px;
+  display: flex; gap: 10px; align-items: center; min-height: 44px;
+  font-family: inherit; color: inherit; width: 100%;
+}
+.conv-row-a-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 0; overflow: hidden; }
+.conv-row-a-name { font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv-row-a-preview { font-size: 15px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.conv-row-a > svg { color: var(--muted); flex-shrink: 0; }
+.conv-unread { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; color: var(--accent-dark); white-space: nowrap; flex-shrink: 0; }
+.conv-unread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; }
+/* Row B: Talk (primary) + text input + Send (secondary). Talk is
+   min 200px on desktop; on phones it takes its own full-width row
+   above input+Send. */
+.conv-row-b { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+.conv-talk { flex: none; }
+.conv-talk .talk-wrap { height: 100%; }
+.conv-talk .talk-btn { width: auto; min-width: 200px; height: 56px; min-height: 56px; }
+.conv-input { flex: 1; min-width: 0; border-radius: 10px; padding: 14px 16px; font-size: 16px; }
+.conv-send { flex: none; }
+/* Row C: status left, spoken-replies toggle right. */
+.conv-row-c { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.conv-status { font-size: 15px; color: var(--ink); margin: 0; line-height: 1.55; min-width: 0; }
+.conv-sound-toggle { background: none; border: none; color: var(--muted); font-size: 15px; font-weight: 600; display: inline-flex; gap: 6px; align-items: center; padding: 10px 4px; margin: -10px -4px; white-space: nowrap; flex-shrink: 0; }
+.conv-sound-state { color: var(--accent-dark); }
+
+/* The sheet: the bar's own expansion upward (the dock panel reborn).
+   It overlays from the bar, never pushes the directory down, never
+   scrolls the page. Non-modal: background stays interactive. */
+.conversation-sheet {
+  width: 100%; max-width: 1120px;
   background: #fff; border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: var(--shadow); margin-bottom: 10px;
+  max-height: min(560px, calc(100dvh - 240px));
+  display: flex; flex-direction: column; overflow: hidden;
 }
-.assistant-panel-head {
-  display: flex; align-items: center; gap: 10px;
-  background: #fff; border-bottom: 1px solid var(--border);
-  padding: 12px 14px; flex-shrink: 0;
-}
-.assistant-panel-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
-.assistant-panel-title h2 { color: var(--ink); font-size: 16px; font-weight: 600; margin: 0; }
-.assistant-panel-title span { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.assistant-panel-close { background: none; border: none; color: var(--muted); width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; flex-shrink: 0; }
-.assistant-panel-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
-.assistant-chat .bubble { max-width: 92%; font-size: 16px; line-height: 1.55; padding: 11px 14px; }
-.assistant-mini-results h2 { font-size: 18px; font-weight: 600; color: var(--ink); margin: 0 0 10px; }
-.assistant-mini-results .voice-card { padding: 16px; }
-.assistant-mini-results .voice-photo { width: 56px; height: 56px; min-width: 56px; }
-.assistant-mini-results .voice-card-name { font-size: 17px; }
-.assistant-mini-results .pc-specialty, .assistant-mini-results .pc-address, .assistant-mini-results .pc-phone { font-size: 14px; }
-.assistant-panel-foot { border-top: 1px solid var(--border); padding: 12px 14px; flex-shrink: 0; background: #fff; }
-/* Stacked composer: Talk on its own full-width row, then the text input
-   on its own full-width row. The old side-by-side row squeezed the input
-   to ~130px on a phone so the placeholder truncated ("Message Care G…"). */
-.assistant-mic-row { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
-.assistant-talk { flex: 1 1 100%; min-width: 0; }
-.assistant-talk .talk-btn { width: 100%; height: 56px; min-height: 56px; padding: 0 18px; }
-.assistant-talk .talk-status { display: none; }
-.assistant-input-row { display: flex; gap: 8px; flex: 1 1 100%; min-width: 0; }
-.assistant-input-row .voice-input { padding: 12px 16px; font-size: 16px; }
-.assistant-quick-chips { justify-content: flex-start; margin-top: 10px; }
-.assistant-quick-chips .chip { padding: 12px 20px; font-size: 16px; }
+.sheet-head { display: flex; align-items: center; gap: 10px; background: #fff; border-bottom: 1px solid var(--border); padding: 12px 14px; flex-shrink: 0; }
+.sheet-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.sheet-title h2 { color: var(--ink); font-size: 16px; font-weight: 600; margin: 0; }
+.sheet-title span { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet-close { background: none; border: none; color: var(--muted); width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; flex-shrink: 0; }
+.sheet-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.sheet-body .bubble { max-width: 92%; font-size: 16px; line-height: 1.55; padding: 11px 14px; }
+.sheet-results h2 { font-size: 18px; font-weight: 600; color: var(--ink); margin: 0 0 10px; }
+.sheet-body .voice-card { padding: 16px; }
+.sheet-body .voice-photo { width: 56px; height: 56px; min-width: 56px; }
+.sheet-body .voice-card-name { font-size: 17px; }
+.sheet-body .pc-specialty, .sheet-body .pc-address, .sheet-body .pc-phone { font-size: 14px; }
+.sheet-profile-action { display: flex; justify-content: flex-start; }
+.sheet-foot { border-top: 1px solid var(--border); padding: 10px 14px; flex-shrink: 0; background: #fff; display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
 
 @media (max-width: 640px) {
   body { font-size: 16px; }
@@ -540,19 +526,16 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
   .header-menu { min-width: 0; max-width: calc(100vw - 40px); }
   .network-list { min-width: 0; max-width: calc(100vw - 40px); }
   .voice-tools { flex-direction: row; align-items: center; }
-  .composer-full .composer-row { flex-direction: column; }
-  .composer-full .composer-talk { order: -1; width: 100%; }
-  .composer-full .composer-talk .talk-btn { width: 100%; }
-  .assistant-dock-closed { left: 12px; right: 12px; bottom: 12px; width: auto; }
-  .assistant-panel {
-    left: 0; right: 0; bottom: 0; width: auto;
-    border-radius: 24px 24px 0 0;
-    height: 100vh; height: 100dvh;
-    max-height: none;
-  }
+  .app { padding-bottom: 256px; }
+  .conv-bar-wrap { padding: 0 6px 6px; }
+  .conv-talk { flex: 1 1 100%; min-width: 0; }
+  .conv-talk .talk-btn { width: 100%; min-width: 0; }
+  .conv-row-c { align-items: flex-start; }
+  .conv-status { font-size: 14px; }
+  .conversation-sheet { max-height: min(560px, calc(100dvh - 300px)); }
 }
 @media print {
-  .site-header, .site-footer, .profile-actions, .back-link, .voice-chips, .assistant-peek, .assistant-dock-closed, .assistant-panel, .composer-dock { display: none !important; }
+  .site-header, .site-footer, .profile-actions, .back-link, .voice-chips, .conv-bar-wrap { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }

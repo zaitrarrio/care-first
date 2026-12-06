@@ -1,9 +1,11 @@
-// The conversational-assistant engine: everything the Care Guide does,
-// shared by the full-page guide (VoiceGuide) and the floating dock
-// (AssistantDock). The conversation itself lives in the session store
-// (chatSession.ts) so it survives navigation; this hook owns the ephemeral
-// parts — mic state, the speech queue, input text — and the turn-by-turn
-// handling of every utterance.
+// The conversational-assistant engine: everything the Care Guide does.
+// Lifted to App level (2026-12-06, unified conversation): ONE engine for
+// the whole visit, owned by App.tsx, with a single GeminiLiveVoice
+// session. VoiceGuide and the directory views are pure renderers of the
+// session store + this engine's props. The conversation itself lives in
+// the session store (chatSession.ts) so it survives navigation; this hook
+// owns the ephemeral parts — mic state, the speech queue, input text —
+// and the turn-by-turn handling of every utterance.
 //
 // Turn flow (handleUserText): a ZIP anywhere in the utterance applies as
 // the location first; then the new assistant intents (language switch,
@@ -11,6 +13,39 @@
 // flow (guideReply + presentResults). Speech never gates the UI: results
 // are set before they are spoken, and the Gemini Live layer has a
 // watchdog so a silent voice engine can never stall the guide.
+//
+// NAVIGATION GUARDRAILS (reviewer-mandatory, 2026-12-06): the engine no
+// longer unmounts on navigation, so these are explicit now —
+//   - App's navigate() calls cancelForNavigation() first: it stops any
+//     spoken reply in flight, cancels an in-flight fallback recording
+//     AND its transcribe POST (AbortController + a generation counter,
+//     so a late resolve can never feed a transcript into the new view),
+//     and clears the interim transcript. The mic must never stick in
+//     transcribing/thinking on the new view.
+//   - Speech onDone side-effects (dialResult tel:, directionsResult
+//     window.open, callFirst/directionsFirst) are gated on a navigation
+//     generation captured when speakSequence was called: if the visitor
+//     navigated away while the reply was being read, the side-effect
+//     does NOT fire.
+//   - The greeting fires ONLY on the voice view AND after providers
+//     have loaded (never on ?view=landing, never before data loads);
+//     the language-change re-greet is gated the same way.
+//   - The card being read aloud is tracked by NPI (speakingCardNpi),
+//     never by index, so the highlight cannot land on the wrong card
+//     after navigation.
+//   - Focus: on view change App moves focus to the view h1; the bar
+//     input is NEVER auto-focused on navigation (only on user tap —
+//     the voice-unavailable Talk tap focuses it so typing can start).
+//     There is exactly one focus owner per event, by construction.
+//   - soundOn persists for the visit (intended); the input draft
+//     persists too (same bar, same mount — intended, not a leak).
+//     When spoken replies are off, the bar shows it visibly (toggle
+//     state + the idle status line) — never silent replies with no
+//     visible explanation.
+//   - Start over fully resets the Live session, the mic, and any
+//     fallback recording, and there is no path where a hung connect
+//     (15 s timeout) or a denied mic leaves the bar stuck: the timeout
+//     reports 'unavailable' and the note surfaces in the bar's Row C.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Provider, ScoredProvider } from './data';
 import { ZIP_CENTROIDS } from './data';
@@ -33,12 +68,13 @@ import {
 } from './recordFallback';
 import type { VoicePath } from './recordFallback';
 import {
-  getSession, pushSessionMessage, resetSession, subscribeSession, updateSession,
+  buildTurnSummary, createTurn, getSession, latestTurn, pushSessionMessage,
+  resetSession, subscribeSession, updateSession, updateTurn,
 } from './chatSession';
-import type { ChatSession, Suggestion } from './chatSession';
+import type { ChatSession, Suggestion, Turn, TurnKind } from './chatSession';
 import {
   answerAbout, answerClosest, answerLookup, countAnswer,
-  countProviders, findProvidersByName, runAssistantSearch,
+  countProviders, findProvidersByName, nearestTo, runAssistantSearch,
   searchRequestToDirectory,
 } from './assistant';
 import type { AppState, Navigate } from '../App';
@@ -65,9 +101,16 @@ export interface AssistantEngine {
    * streaming OR the MediaRecorder fallback. The "can't listen" note is
    * only honest when this is false. */
   voiceAvailable: boolean;
+  /** True while a fallback recording is in progress (mic state is
+   * 'listening' then too — this is what distinguishes recording from
+   * live listening in the bar's status line). */
+  recording: boolean;
   soundOn: boolean;
   input: string;
-  speakingCard: number;
+  /** NPI of the card currently being read aloud, or null. By NPI, never
+   * by index — the highlight cannot land on the wrong card after
+   * navigation. */
+  speakingCardNpi: string | null;
   zipOpen: boolean;
   zipDraft: string;
   locationLabel: string;
@@ -84,6 +127,35 @@ export interface AssistantEngine {
   applyZip: () => void;
   seeAllInDirectory: () => void;
   openProfile: (npi: string) => void;
+  /** App's navigate() calls this first, on every navigation. */
+  cancelForNavigation: () => void;
+  /** Re-run an old turn's search as a NEW turn (history unmutated). */
+  restoreTurn: (turnId: number) => void;
+}
+
+/** Does this intent start a new turn, or continue the latest one?
+ * A new search, refinement, count, site question, or bare ZIP starts a
+ * new turn; follow-ups that answer the turn on screen (paging, "show
+ * them", lookups, call/directions, yes/no at confirmLocation,
+ * navigation, language switch) continue it. Returns null to reuse. */
+function turnKindFor(intent: Intent): TurnKind | null {
+  switch (intent.kind) {
+    case 'category':
+    case 'specialty':
+    case 'providerName':
+      return 'search';
+    case 'count':
+      return 'count';
+    case 'about':
+      return 'about';
+    case 'location':
+      return 'other';
+    case 'command':
+      if (intent.command === 'nearer' || intent.command === 'farther') return 'search';
+      return null;
+    default:
+      return null;
+  }
 }
 
 export function useAssistantEngine({ providers, state, navigate, lang, onLangChange }: {
@@ -99,7 +171,8 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   const [interim, setInterim] = useState('');
   const [input, setInput] = useState('');
   const [soundOn, setSoundOn] = useState(true);
-  const [speakingCard, setSpeakingCard] = useState(-1);
+  const [speakingCardNpi, setSpeakingCardNpi] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
   const [zipDraft, setZipDraft] = useState('');
   const [zipOpen, setZipOpen] = useState(false);
   const [micNoteKind, setMicNoteKind] = useState<'noMic' | 'denied' | 'needsSetup' | 'voiceError' | 'transcribeError' | null>(null);
@@ -111,13 +184,13 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
 
   const soundRef = useRef(true);
   const langRef = useRef(lang);
-  // The one Gemini Live session for this mount. Created lazily on the
+  // The one Gemini Live session for this visit. Created lazily on the
   // first mic tap so no token is minted and no socket opens before the
   // visitor asks to talk. Its events delegate through refs so they always
   // reach the latest handlers, not the render that created the session.
   const liveRef = useRef<GeminiLiveVoice | null>(null);
   const handleUserTextRef = useRef<(raw: string, opts?: { transcriptSource?: 'live' | 'fallback' }) => void>(() => undefined);
-  const queueRef = useRef<{ text: string; cardIndex?: number }[]>([]);
+  const queueRef = useRef<{ text: string; cardNpi?: string }[]>([]);
   const queueDoneRef = useRef<(() => void) | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   // Latest props for handlers that run after a render (speech callbacks,
@@ -127,6 +200,10 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   const providersRef = useRef(providers);
   const navigateRef = useRef(navigate);
   const onLangChangeRef = useRef(onLangChange);
+  // Navigation generation: incremented on every navigation (see
+  // cancelForNavigation). Speech onDone side-effects captured an older
+  // generation never fire.
+  const navGenRef = useRef(0);
 
   langRef.current = lang;
   soundRef.current = soundOn;
@@ -158,6 +235,12 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   // notes — the recording/transcription flow owns them.
   const fallbackRef = useRef<RecordFallback | null>(null);
   const fallbackActiveRef = useRef(false);
+  // Generation counter for one fallback attempt: cancelForNavigation
+  // bumps it, and every await in startFallbackRecording bails when it
+  // has moved, so a late recording/transcript can never land on the
+  // new view. The AbortController cancels the transcribe POST itself.
+  const fallbackGenRef = useRef(0);
+  const fallbackAbortRef = useRef<AbortController | null>(null);
 
   /** What the mic returns to when a spoken reply finishes: back to live
    * listening while the Live session is open and capturing; back to idle
@@ -229,7 +312,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
             // Visitor barged in over a reply: stop reading, listen.
             queueRef.current = [];
             queueDoneRef.current = null;
-            setSpeakingCard(-1);
+            setSpeakingCardNpi(null);
             setMic('listening');
           },
           onError: () => { /* status drives the note; nothing extra here */ },
@@ -248,7 +331,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   function playNextInQueue() {
     const item = queueRef.current.shift();
     if (!item) {
-      setSpeakingCard(-1);
+      setSpeakingCardNpi(null);
       const done = queueDoneRef.current;
       queueDoneRef.current = null;
       // Back to listening while the live session is open and capturing;
@@ -258,12 +341,19 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       done?.();
       return;
     }
-    setSpeakingCard(item.cardIndex ?? -1);
+    setSpeakingCardNpi(item.cardNpi ?? null);
     updateSession({ lastSpoken: item.text });
     liveRef.current?.speak(item.text, () => playNextInQueue());
   }
 
-  function speakSequence(items: { text: string; cardIndex?: number }[], onDone?: () => void) {
+  function speakSequence(items: { text: string; cardNpi?: string }[], onDone?: () => void) {
+    // The onDone side-effect (tel: / window.open) must NOT fire if the
+    // visitor navigated away while the reply was being read: capture
+    // the navigation generation now and check it when the queue drains.
+    const gen = navGenRef.current;
+    const gatedDone = onDone
+      ? () => { if (navGenRef.current === gen) onDone(); }
+      : undefined;
     // Stop whatever is being spoken, then replace the queue. (The queue
     // is cleared BEFORE interrupting: the interrupted turn's onDone fires
     // playNextInQueue, which must find an empty queue, not the old one.)
@@ -272,18 +362,18 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     liveRef.current?.interruptSpeech();
     if (!soundRef.current || items.length === 0) {
       setMic(micAfterSpeech());
-      setSpeakingCard(-1);
-      onDone?.();
+      setSpeakingCardNpi(null);
+      gatedDone?.();
       return;
     }
     if (!liveRef.current?.connected) {
       setMic('idle');
-      setSpeakingCard(-1);
-      onDone?.();
+      setSpeakingCardNpi(null);
+      gatedDone?.();
       return;
     }
     queueRef.current = [...items];
-    queueDoneRef.current = onDone ?? null;
+    queueDoneRef.current = gatedDone ?? null;
     setMic('speaking');
     playNextInQueue();
   }
@@ -293,16 +383,68 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     queueDoneRef.current = null;
     liveRef.current?.interruptSpeech();
     setMic(micAfterSpeech());
-    setSpeakingCard(-1);
+    setSpeakingCardNpi(null);
   }
 
-  // End the live session when this mount goes away (e.g. the user
-  // navigated to another view). The conversation itself is in the session
-  // store and survives; only the voice session ends.
+  /** Cancel an in-flight fallback recording and its transcribe POST.
+   * The generation bump makes every await in startFallbackRecording
+   * bail silently; the AbortController cancels the POST itself. Only
+   * resets the mic when a fallback attempt was actually in flight —
+   * a live 'listening' mic is left alone. */
+  function cancelFallback() {
+    const wasFallback = fallbackActiveRef.current || micRef.current === 'transcribing';
+    fallbackGenRef.current += 1;
+    fallbackAbortRef.current?.abort();
+    fallbackAbortRef.current = null;
+    if (fallbackRef.current) {
+      fallbackRef.current.stop();
+      fallbackRef.current = null;
+    }
+    fallbackActiveRef.current = false;
+    setRecording(false);
+    if (wasFallback) {
+      setMic('idle');
+      setMicNoteKind(null);
+    }
+  }
+
+  /** Called by App's navigate() BEFORE every navigation (view change,
+   * ZIP replace, profile open — any of them). Navigation stops any
+   * spoken reply in flight and cancels a fallback recording + its
+   * transcribe POST, so the mic can never stick in transcribing /
+   * thinking on the new view and a pending tel:/window.open can never
+   * fire after the visitor left. A live 'listening' mic is NOT torn
+   * down — the session is held for the whole visit, so listening
+   * survives navigation; only speech and fallback attempts are cut. */
+  function cancelForNavigation() {
+    navGenRef.current += 1;
+    stopAllSpeech();
+    cancelFallback();
+    setInterim('');
+  }
+
+  // End the live session when the app itself goes away. The conversation
+  // is in the session store and survives navigation; only the voice
+  // session ends here.
   useEffect(() => () => { liveRef.current?.disconnect(); }, []);
 
   function setStepBoth(v: VoiceStep) {
     updateSession({ step: v });
+  }
+
+  // --- Per-turn helpers: every read of "the results on screen" goes
+  // through the latest turn, never a global results field. ---
+  function cur(): Turn | null {
+    return latestTurn(getSession());
+  }
+
+  function curResults(): ScoredProvider[] | null {
+    return cur()?.results ?? null;
+  }
+
+  function patchCur(patch: Partial<Turn>): void {
+    const t = cur();
+    if (t) updateTurn(t.id, patch);
   }
 
   // --- Search (reuses the shared search; see assistant.ts) ---
@@ -324,31 +466,38 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     return out;
   }
 
-  function loadResults(req: SearchRequest, geo: { lat: number; lng: number }): ScoredProvider[] {
+  function loadResults(req: SearchRequest, geo: { lat: number; lng: number }, zip?: string): ScoredProvider[] {
     const { results: found, notices: foundNotices } = runSearch(req, geo);
     const show = Math.min(PAGE_SIZE, found.length);
-    updateSession({
+    const label = req.categoryLabel || req.specialty || req.query || (langRef.current === 'es' ? 'proveedores' : 'providers');
+    const effectiveZip = zip ?? stateRef.current.location.zip;
+    // The turn's results are written once, here, and never rewritten
+    // afterwards — except `shown`, which grows on "next" within the
+    // same turn. A later search writes a NEW turn, never this one.
+    patchCur({
+      searchRequest: req,
       results: found,
       notices: foundNotices,
       shown: show,
-      step: 'followup',
       lastMentionedIndex: found.length > 0 ? 0 : -1,
       suggestions: suggestionsForResults(found.length, show, langRef.current),
+      summary: found.length > 0 ? buildTurnSummary(found.length, label, effectiveZip, langRef.current) : null,
     });
+    updateSession({ step: 'followup' });
     return found;
   }
 
-  function presentResults(req: SearchRequest, geo: { lat: number; lng: number }) {
-    const found = loadResults(req, geo);
+  function presentResults(req: SearchRequest, geo: { lat: number; lng: number }, zip?: string) {
+    const found = loadResults(req, geo, zip);
     const label = req.categoryLabel || req.specialty || req.query || (langRef.current === 'es' ? 'proveedores' : 'providers');
     const radius = req.radius ?? getSession().active.radius ?? 10;
     const show = Math.min(PAGE_SIZE, found.length);
     const intro = speakResultsIntro(found.length, show, label, radius, langRef.current);
     const follow = speakFollowup(found.length, show, langRef.current);
     pushSessionMessage('guide', `${intro} ${follow}`);
-    const items: { text: string; cardIndex?: number }[] = [{ text: intro }];
+    const items: { text: string; cardNpi?: string }[] = [{ text: intro }];
     found.slice(0, show).forEach((r, i) => {
-      items.push({ text: speakOneResult(spokenResult(r), i + 1, langRef.current), cardIndex: i });
+      items.push({ text: speakOneResult(spokenResult(r), i + 1, langRef.current), cardNpi: r.provider.npi });
     });
     if (found.length > 0) items.push({ text: follow });
     speakSequence(items);
@@ -375,10 +524,16 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   function seeAllInDirectory() {
     const active = getSession().active;
     const dir = searchRequestToDirectory(active, 'list');
-    pushSessionMessage('guide', langRef.current === 'es'
+    const text = langRef.current === 'es'
       ? 'Aquí están todos los resultados en el directorio.'
-      : 'Here they all are in the directory.');
+      : 'Here they all are in the directory.';
+    pushSessionMessage('guide', text);
     navigateRef.current({ view: 'results', categoryId: dir.categoryId, categoryLabel: dir.categoryLabel, query: dir.query, radius: dir.radius, sort: dir.sort, page: 1, searchView: 'list' });
+    // The engine lives at App level, so this spoken confirmation is
+    // NOT cut off by the navigation the way it was when the engine
+    // unmounted with the view: it plays on the new view. (The
+    // navigation itself stopped any speech that was already playing.)
+    speakSequence([{ text }]);
   }
 
   function openProfile(npi: string) {
@@ -392,18 +547,30 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     navigateRef.current({ ...dir, view: 'profile', npi });
   }
 
+  /** Re-run an old turn's search as a NEW turn. The old turn is never
+   * mutated: its bubbles and its summary stay exactly as they were. */
+  function restoreTurn(turnId: number) {
+    const old = getSession().turns.find((t) => t.id === turnId);
+    if (!old?.searchRequest) return;
+    const req = { ...old.searchRequest };
+    createTurn('search');
+    updateSession({ active: req, pending: null });
+    presentResults(req, stateRef.current.location.geo);
+  }
+
   // --- Lookup target resolution ---
-  // An ordinal ("the second one") resolves against the results on screen;
-  // a name resolves against the whole dataset; with neither, the last
-  // provider the guide mentioned (or the first result) is the subject.
+  // An ordinal ("the second one") resolves against the LATEST turn's
+  // results only; a name resolves against the whole dataset; with
+  // neither, the last provider the guide mentioned (or the first result)
+  // is the subject.
   type LookupTarget =
     | { ok: true; provider: Provider; index: number }
     | { ok: false; reason: 'none' | 'ambiguous'; candidates?: { provider: Provider; score: number }[] };
 
   function resolveLookupTarget(intent: Intent): LookupTarget {
-    const sess = getSession();
-    if (intent.ordinal !== undefined && sess.results?.[intent.ordinal]) {
-      return { ok: true, provider: sess.results[intent.ordinal].provider, index: intent.ordinal };
+    const results = curResults();
+    if (intent.ordinal !== undefined && results?.[intent.ordinal]) {
+      return { ok: true, provider: results[intent.ordinal].provider, index: intent.ordinal };
     }
     if (intent.nameQuery && providersRef.current) {
       const matches = findProvidersByName(providersRef.current, intent.nameQuery);
@@ -411,9 +578,10 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       if (matches.length > 1) return { ok: false, reason: 'ambiguous', candidates: matches };
       return { ok: false, reason: 'none' };
     }
-    if (sess.results && sess.results.length > 0) {
-      const idx = sess.lastMentionedIndex >= 0 ? sess.lastMentionedIndex : 0;
-      return { ok: true, provider: sess.results[idx].provider, index: idx };
+    if (results && results.length > 0) {
+      const turn = cur();
+      const idx = turn && turn.lastMentionedIndex >= 0 ? turn.lastMentionedIndex : 0;
+      return { ok: true, provider: results[idx].provider, index: idx };
     }
     return { ok: false, reason: 'none' };
   }
@@ -428,9 +596,20 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
 
   function answerWithProvider(kind: 'phone' | 'address' | 'accepting', target: { provider: Provider; index: number }, geo: { lat: number; lng: number }) {
     const ans = answerLookup(kind, target.provider, geo, langRef.current);
-    if (target.index >= 0) updateSession({ lastMentionedIndex: target.index });
+    const turn = cur();
+    const inResults = turn?.results?.some((r) => r.provider.npi === target.provider.npi) ?? false;
+    // Highlight by NPI. A provider already among this turn's results is
+    // highlighted in place; one that is not gets a single standalone
+    // scored card (built from the data, never invented).
+    patchCur({
+      ...(target.index >= 0 ? { lastMentionedIndex: target.index } : {}),
+      highlightNpi: target.provider.npi,
+      highlightResult: inResults
+        ? null
+        : { provider: target.provider, ...nearestTo(target.provider, geo) },
+      suggestions: suggestionsForProvider(langRef.current),
+    });
     pushSessionMessage('guide', ans.text);
-    updateSession({ suggestions: suggestionsForProvider(langRef.current) });
     speakSequence([{ text: ans.speak }]);
   }
 
@@ -440,7 +619,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       ? `No encontré un proveedor llamado${nameBit} en este directorio. ¿Puedes decirme el nombre de otra forma, o buscar por tipo de atención?`
       : `I couldn't find a provider named${nameBit} in this directory. Could you say the name another way, or search by the kind of care you need?`;
     pushSessionMessage('guide', reply);
-    updateSession({ suggestions: [] });
+    patchCur({ suggestions: [] });
     speakSequence([{ text: reply }]);
   }
 
@@ -461,13 +640,24 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   function handleUserText(raw: string, opts?: { transcriptSource?: 'live' | 'fallback' }) {
     const text = raw.trim();
     if (!text) return;
-    pushSessionMessage('user', text, opts?.transcriptSource);
+    const intent: Intent = parseInput(text, langRef.current);
+    // Start a new turn for a new question/search; follow-ups that answer
+    // the turn on screen continue it (see turnKindFor). The user message
+    // is pushed after the turn exists, so it attaches to the right one.
+    // If no turn exists at all (e.g. the visitor typed on a directory
+    // view before ever visiting the guide), start one.
+    const kind = turnKindFor(intent);
+    if (kind || !cur()) {
+      const turn = createTurn(kind ?? 'other');
+      const userMsgId = pushSessionMessage('user', text, opts?.transcriptSource);
+      updateTurn(turn.id, { userMessageId: userMsgId });
+    } else {
+      pushSessionMessage('user', text, opts?.transcriptSource);
+    }
     if (opts?.transcriptSource === 'fallback') {
       console.debug('[care-guide] transcript via MediaRecorder fallback');
     }
-    const intent: Intent = parseInput(text, langRef.current);
-    const sess = getSession();
-    const results = sess.results;
+    const results = curResults();
 
     // A ZIP anywhere in the utterance applies as the search location FIRST
     // (e.g. "primary care doctor in 21044" keeps both the care type and
@@ -477,6 +667,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     // the next render.
     let effectiveGeo = stateRef.current.location.geo;
     let effectiveLocationLabel = `${titleCase(stateRef.current.location.city)}, MD ${stateRef.current.location.zip}`;
+    let effectiveZip = stateRef.current.location.zip;
     if (intent.zip) {
       const c = ZIP_CENTROIDS[intent.zip];
       if (!c) {
@@ -489,6 +680,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       }
       effectiveGeo = { lat: c.lat, lng: c.lng };
       effectiveLocationLabel = `${titleCase(c.city)}, MD ${intent.zip}`;
+      effectiveZip = intent.zip;
       if (intent.zip !== stateRef.current.location.zip) {
         navigateRef.current({ location: { zip: intent.zip, city: c.city, geo: effectiveGeo } }, true);
       }
@@ -524,7 +716,8 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       updateSession({ active: merged });
       const ans = countAnswer(total, label, merged.radius ?? 10, effectiveLocationLabel, langRef.current);
       pushSessionMessage('guide', ans.text);
-      updateSession({
+      patchCur({
+        searchRequest: merged,
         suggestions: total > 0
           ? [
             { label: langRef.current === 'es' ? 'Muéstrame algunos más' : 'Show me a few more', phrase: langRef.current === 'es' ? 'muéstralos' : 'show them', action: 'showResults' },
@@ -548,7 +741,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     if (intent.kind === 'about' && intent.aboutTopic) {
       const ans = answerAbout(intent.aboutTopic, langRef.current, providersRef.current ?? []);
       pushSessionMessage('guide', ans.text);
-      updateSession({ suggestions: [] });
+      patchCur({ suggestions: [] });
       speakSequence([{ text: ans.speak }]);
       return;
     }
@@ -562,7 +755,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
         // Location was already confirmed and results are on screen: move
         // the search to the new ZIP right away.
         updateSession({ active: merged, pending: null });
-        presentResults(merged, effectiveGeo);
+        presentResults(merged, effectiveGeo, effectiveZip);
         return;
       }
       if (hasSearch && intent.search) {
@@ -582,7 +775,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
         // ZIP only, with a search already pending (e.g. a new ZIP at
         // confirmLocation): run it now near the new location.
         updateSession({ active: merged, pending: null });
-        presentResults(merged, effectiveGeo);
+        presentResults(merged, effectiveGeo, effectiveZip);
         return;
       }
       const reply = langRef.current === 'es'
@@ -601,7 +794,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       if (results && results.length > 0) {
         const idx = intent.ordinal ?? 0;
         const target = results[Math.min(idx, results.length - 1)];
-        updateSession({ lastMentionedIndex: Math.min(idx, results.length - 1) });
+        patchCur({ lastMentionedIndex: Math.min(idx, results.length - 1) });
         if (intent.command === 'call') dialResult(target, langRef.current);
         else directionsResult(target, langRef.current);
         return;
@@ -624,7 +817,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       const ready = resolveNextSearch(getSession().pending, getSession().active, false);
       if (ready) {
         updateSession({ active: ready, pending: null });
-        presentResults(ready, effectiveGeo);
+        presentResults(ready, effectiveGeo, effectiveZip);
         return;
       }
       // No search ready: fall through to guideReply, which asks what kind
@@ -635,7 +828,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     if ((getSession().step === 'results' || getSession().step === 'followup') && intent.refinementOnly) {
       const merged = { ...getSession().active, ...intent.search };
       updateSession({ active: merged });
-      presentResults(merged, effectiveGeo);
+      presentResults(merged, effectiveGeo, effectiveZip);
       return;
     }
 
@@ -644,7 +837,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       locationLabel: effectiveLocationLabel,
       radius: getSession().active.radius ?? 10,
       resultsTotal: results?.length ?? 0,
-      shownCount: getSession().shown,
+      shownCount: cur()?.shown ?? 0,
       searchLabel: getSession().active.categoryLabel || getSession().active.specialty || '',
       lastSpoken: getSession().lastSpoken,
     };
@@ -657,18 +850,21 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     }
     if (intent.kind === 'command' && intent.command === 'next') {
       if (results && results.length > 0) {
+        // "next" appends to the SAME turn's group (shown 3→6, count line
+        // updates) — it never starts a new turn, and the cards already
+        // on screen keep their NPI keys, so they never remount.
         // Capture the old shown count BEFORE updating the session: the
         // store updates synchronously, so reading it afterwards would
         // slice an empty range.
-        const oldShown = getSession().shown;
+        const oldShown = cur()?.shown ?? 0;
         const nextShown = Math.min(results.length, oldShown + PAGE_SIZE);
         const newItems = results.slice(oldShown, nextShown);
-        updateSession({ shown: nextShown, suggestions: suggestionsForResults(results.length, nextShown, langRef.current) });
+        patchCur({ shown: nextShown, suggestions: suggestionsForResults(results.length, nextShown, langRef.current) });
         const follow = speakFollowup(results.length, nextShown, langRef.current);
         pushSessionMessage('guide', follow);
-        const items: { text: string; cardIndex?: number }[] = [];
+        const items: { text: string; cardNpi?: string }[] = [];
         newItems.forEach((r, i) => {
-          items.push({ text: speakOneResult(spokenResult(r), oldShown + i + 1, langRef.current), cardIndex: oldShown + i });
+          items.push({ text: speakOneResult(spokenResult(r), oldShown + i + 1, langRef.current), cardNpi: r.provider.npi });
         });
         items.push({ text: follow });
         speakSequence(items);
@@ -679,7 +875,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       const nextSearch = resolveNextSearch(getSession().pending, getSession().active, results !== null);
       if (nextSearch) {
         updateSession({ active: nextSearch, pending: null });
-        presentResults(nextSearch, effectiveGeo);
+        presentResults(nextSearch, effectiveGeo, effectiveZip);
         return;
       }
       // No results and no search to run: fall through to guideReply, which
@@ -710,7 +906,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       updateSession({ active: merged, pending: null });
       // The guide's "yes" turn has empty speak/text: presentResults speaks
       // the results intro instead (see voice.ts).
-      presentResults(merged, effectiveGeo);
+      presentResults(merged, effectiveGeo, effectiveZip);
       return;
     }
     if (turn.search) {
@@ -729,61 +925,66 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   function handleNavigate(intent: Intent) {
     const target = intent.navigateTarget;
     const langNow = langRef.current;
+    // Navigation replies are spoken AFTER the navigation lands: the
+    // engine lives at App level, so the confirmation is no longer cut
+    // off by the view unmounting (it plays on the new view). The
+    // navigation itself stopped any speech that was already playing.
+    const sayAndGo = (text: string, go: () => void) => {
+      pushSessionMessage('guide', text);
+      go();
+      speakSequence([{ text }]);
+    };
     if (target === 'guide') {
-      pushSessionMessage('guide', langNow === 'es' ? 'De vuelta con tu guía.' : 'Back with your guide.');
-      navigateRef.current({ view: 'voice' });
+      sayAndGo(langNow === 'es' ? 'De vuelta con tu guía.' : 'Back with your guide.', () => navigateRef.current({ view: 'voice' }));
       return;
     }
     if (target === 'directory') {
-      pushSessionMessage('guide', langNow === 'es' ? 'Abriendo el directorio completo.' : 'Opening the full directory.');
-      navigateRef.current({ view: 'home' });
+      sayAndGo(langNow === 'es' ? 'Abriendo el directorio completo.' : 'Opening the full directory.', () => navigateRef.current({ view: 'home' }));
       return;
     }
     if (target === 'map' || target === 'results') {
       const dir = searchRequestToDirectory(getSession().active, target === 'map' ? 'map' : 'list');
-      pushSessionMessage('guide', target === 'map'
+      sayAndGo(target === 'map'
         ? (langNow === 'es' ? 'Abriendo el mapa con tus resultados.' : 'Opening the map with your results.')
-        : (langNow === 'es' ? 'Aquí están todos los resultados en el directorio.' : 'Here they all are in the directory.'));
-      navigateRef.current({
+        : (langNow === 'es' ? 'Aquí están todos los resultados en el directorio.' : 'Here they all are in the directory.'), () => navigateRef.current({
         view: 'results',
         categoryId: dir.categoryId, categoryLabel: dir.categoryLabel, query: dir.query,
         radius: dir.radius, sort: dir.sort, page: 1, searchView: dir.searchView,
-      });
+      }));
       return;
     }
     if (target === 'profile') {
       // Ordinal ("open the first one's profile") or name ("show the
       // profile for Tin M Oo"); with neither, the last mentioned provider.
       const sess = getSession();
-      if (intent.ordinal !== undefined && sess.results?.[intent.ordinal]) {
-        const r = sess.results[intent.ordinal];
-        updateSession({ lastMentionedIndex: intent.ordinal });
-        pushSessionMessage('guide', langNow === 'es'
+      const results = curResults();
+      if (intent.ordinal !== undefined && results?.[intent.ordinal]) {
+        const r = results[intent.ordinal];
+        patchCur({ lastMentionedIndex: intent.ordinal });
+        sayAndGo(langNow === 'es'
           ? `Abriendo el perfil de ${endSentence(displayName(r.provider.name, r.provider.type))}`
-          : `Opening the profile for ${endSentence(displayName(r.provider.name, r.provider.type))}`);
-        openProfile(r.provider.npi);
+          : `Opening the profile for ${endSentence(displayName(r.provider.name, r.provider.type))}`, () => openProfile(r.provider.npi));
         return;
       }
       if (intent.nameQuery && providersRef.current) {
         const matches = findProvidersByName(providersRef.current, intent.nameQuery);
         if (matches.length === 1) {
-          pushSessionMessage('guide', langNow === 'es'
+          sayAndGo(langNow === 'es'
             ? `Abriendo el perfil de ${endSentence(displayName(matches[0].provider.name, matches[0].provider.type))}`
-            : `Opening the profile for ${endSentence(displayName(matches[0].provider.name, matches[0].provider.type))}`);
-          openProfile(matches[0].provider.npi);
+            : `Opening the profile for ${endSentence(displayName(matches[0].provider.name, matches[0].provider.type))}`, () => openProfile(matches[0].provider.npi));
           return;
         }
         if (matches.length > 1) { replyAmbiguous(matches, langNow); return; }
         replyNotFound(intent.nameQuery, langNow);
         return;
       }
-      if (sess.results && sess.results.length > 0) {
-        const idx = sess.lastMentionedIndex >= 0 ? sess.lastMentionedIndex : 0;
-        const r = sess.results[idx];
-        pushSessionMessage('guide', langNow === 'es'
+      if (results && results.length > 0) {
+        const turn = cur();
+        const idx = turn && turn.lastMentionedIndex >= 0 ? turn.lastMentionedIndex : 0;
+        const r = results[idx];
+        sayAndGo(langNow === 'es'
           ? `Abriendo el perfil de ${endSentence(displayName(r.provider.name, r.provider.type))}`
-          : `Opening the profile for ${endSentence(displayName(r.provider.name, r.provider.type))}`);
-        openProfile(r.provider.npi);
+          : `Opening the profile for ${endSentence(displayName(r.provider.name, r.provider.type))}`, () => openProfile(r.provider.npi));
         return;
       }
       const reply = langNow === 'es'
@@ -798,22 +999,22 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   function handleLookup(intent: Intent, geo: { lat: number; lng: number }) {
     const langNow = langRef.current;
     if (intent.lookupKind === 'closest') {
-      const sess = getSession();
-      if (sess.results && sess.results.length > 0) {
-        const ans = answerClosest(sess.results, langNow);
-        updateSession({ lastMentionedIndex: 0, suggestions: suggestionsForProvider(langNow) });
+      const results = curResults();
+      if (results && results.length > 0) {
+        const ans = answerClosest(results, langNow);
+        patchCur({ lastMentionedIndex: 0, highlightNpi: results[0].provider.npi, highlightResult: null, suggestions: suggestionsForProvider(langNow) });
         pushSessionMessage('guide', ans.text);
         speakSequence([{ text: ans.speak }]);
         return;
       }
       // No results yet, but a search is ready: load it silently (no
       // results intro — the closest answer IS the reply), then answer.
-      const active = sess.active;
+      const active = getSession().active;
       if (active.categoryId || active.specialty || active.query) {
         const found = loadResults(active, geo);
         if (found.length > 0) {
           const ans = answerClosest(found, langNow);
-          updateSession({ lastMentionedIndex: 0, suggestions: suggestionsForProvider(langNow) });
+          patchCur({ lastMentionedIndex: 0, highlightNpi: found[0].provider.npi, highlightResult: null, suggestions: suggestionsForProvider(langNow) });
           pushSessionMessage('guide', ans.text);
           speakSequence([{ text: ans.speak }]);
         }
@@ -851,24 +1052,22 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       case 'profileMentioned':
       case 'callMentioned':
       case 'directionsMentioned': {
-        const sess = getSession();
-        const results = sess.results;
+        const results = curResults();
+        const turn = cur();
+        const mentionedIdx = turn && turn.lastMentionedIndex >= 0 ? turn.lastMentionedIndex : 0;
         if (sug.action === 'next') { handleUserText(langRef.current === 'es' ? 'siguiente' : 'next'); return; }
         if (sug.action === 'profileMentioned') {
-          const idx = sess.lastMentionedIndex >= 0 ? sess.lastMentionedIndex : 0;
-          if (results?.[idx]) openProfile(results[idx].provider.npi);
+          if (results?.[mentionedIdx]) openProfile(results[mentionedIdx].provider.npi);
           return;
         }
         if (sug.action === 'callFirst' && results?.[0]) { dialResult(results[0], langRef.current); return; }
         if (sug.action === 'directionsFirst' && results?.[0]) { directionsResult(results[0], langRef.current); return; }
         if (sug.action === 'callMentioned' && results) {
-          const idx = sess.lastMentionedIndex >= 0 ? sess.lastMentionedIndex : 0;
-          if (results[idx]) dialResult(results[idx], langRef.current);
+          if (results[mentionedIdx]) dialResult(results[mentionedIdx], langRef.current);
           return;
         }
         if (sug.action === 'directionsMentioned' && results) {
-          const idx = sess.lastMentionedIndex >= 0 ? sess.lastMentionedIndex : 0;
-          if (results[idx]) directionsResult(results[idx], langRef.current);
+          if (results[mentionedIdx]) directionsResult(results[mentionedIdx], langRef.current);
           return;
         }
         return;
@@ -923,7 +1122,9 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       return;
     }
     if (voicePath === 'none') {
-      // Neither voice path works on this browser: answer visibly.
+      // Neither voice path works on this browser: answer visibly, and
+      // focus the bar input (user tap only — never on navigation, so
+      // this can never fight App's h1 focus on view change).
       setMicNoteKind('noMic');
       inputRef.current?.focus();
       return;
@@ -948,6 +1149,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   // anywhere: MediaRecorder is not the Web Audio API.
   async function startFallbackRecording() {
     if (fallbackRef.current) return; // already recording
+    const gen = fallbackGenRef.current;
     setMicNoteKind(null);
     setInterim('');
     fallbackActiveRef.current = true;
@@ -955,6 +1157,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     live.unlockAudio(); // iOS gesture: unlock <audio> playback here
     if (!live.connected) void live.connect();
     setMic('listening');
+    setRecording(true);
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -962,6 +1165,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       });
     } catch (e) {
       fallbackActiveRef.current = false;
+      setRecording(false);
       const name = (e as Error)?.name ?? '';
       if (name === 'NotAllowedError' || name === 'SecurityError') {
         setMic('denied');
@@ -972,6 +1176,13 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       }
       return;
     }
+    // The visitor may have navigated away while permission was being
+    // asked: a moved generation means this attempt is cancelled — stop
+    // the stream and bail without touching the mic state.
+    if (fallbackGenRef.current !== gen) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
     const rec = new RecordFallback();
     fallbackRef.current = rec;
     let blob: Blob;
@@ -980,13 +1191,20 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     } catch {
       fallbackRef.current = null;
       fallbackActiveRef.current = false;
-      setMic('idle');
-      setMicNoteKind('voiceError');
+      setRecording(false);
+      if (fallbackGenRef.current === gen) {
+        setMic('idle');
+        setMicNoteKind('voiceError');
+      }
       return;
     } finally {
       stream.getTracks().forEach((t) => t.stop());
     }
     fallbackRef.current = null;
+    setRecording(false);
+    // Cancelled mid-recording (navigation): bail silently — the mic was
+    // already reset by cancelForNavigation.
+    if (fallbackGenRef.current !== gen) return;
     if (blob.size === 0) {
       fallbackActiveRef.current = false;
       setMic('idle');
@@ -995,17 +1213,24 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     }
     setMic('transcribing');
     let transcript: string;
+    const ctrl = new AbortController();
+    fallbackAbortRef.current = ctrl;
     try {
-      transcript = (await transcribeRecording(blob, langRef.current)).transcript;
+      transcript = (await transcribeRecording(blob, langRef.current, fetch, undefined, ctrl.signal)).transcript;
     } catch (e) {
+      fallbackAbortRef.current = null;
       fallbackActiveRef.current = false;
+      // An abort from navigation is not an error: bail silently.
+      if (fallbackGenRef.current !== gen) return;
       setMic('idle');
       setMicNoteKind(
         e instanceof TranscribeError && e.kind === 'not-configured' ? 'needsSetup' : 'transcribeError',
       );
       return;
     }
+    fallbackAbortRef.current = null;
     fallbackActiveRef.current = false;
+    if (fallbackGenRef.current !== gen) return;
     if (!transcript.trim()) {
       setMic('idle');
       setMicNoteKind('transcribeError');
@@ -1021,12 +1246,17 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
 
   function startOver() {
     stopAllSpeech();
+    cancelFallback();
     liveRef.current?.disconnect();
+    setMic('idle');
+    setInterim('');
+    setRecording(false);
     resetSession();
     updateSession({ greeted: true });
+    createTurn('greeting');
     const g = greetingFor(new Date().getHours(), langRef.current);
     pushSessionMessage('guide', g.text);
-    updateSession({ step: 'askCare', suggestions: [] });
+    updateSession({ step: 'askCare' });
     speakSequence([{ text: g.speak }]);
   }
 
@@ -1048,29 +1278,35 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     }
   }
 
-  // Greeting on first mount of the first assistant instance. Later mounts
-  // (navigating between the guide page and the dock) find the conversation
-  // already started and do not greet again. The greeting is text-only
-  // until the visitor taps the mic: spoken replies come from the live
-  // session, and no session exists before the first tap.
+  // Greeting on the voice view, once providers have loaded. The engine
+  // now lives at App level for the whole visit, so this MUST be gated:
+  // an ungated mount greeting would fire on ?view=landing (or any
+  // directory view) and before the data exists. The effect re-runs when
+  // the view or the providers change and fires the first time both
+  // conditions hold; `greeted` prevents a second greeting.
   useEffect(() => {
     if (getSession().greeted) return;
+    if (state.view !== 'voice' || !providers) return;
     updateSession({ greeted: true });
+    createTurn('greeting');
     const g = greetingFor(new Date().getHours(), langRef.current);
     pushSessionMessage('guide', g.text);
     updateSession({ step: 'askCare' });
     speakSequence([{ text: g.speak }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [state.view, providers]);
 
   // When the language changes after mount, greet again in the new language
   // (the mount greeting and any earlier bubbles stay as they were). The
   // step is left alone — only the greeting is re-issued, in the new language.
-  // The live session picks the language up on its next connect.
+  // The live session picks the language up on its next connect. The
+  // re-greet must not fire over directory views — it is a voice-view
+  // greeting, so it waits until the visitor is back on the guide.
   const langSeenRef = useRef(false);
   useEffect(() => {
     if (!langSeenRef.current) { langSeenRef.current = true; return; }
     liveRef.current?.setLang(langRef.current);
+    if (stateRef.current.view !== 'voice') return;
     const g = greetingFor(new Date().getHours(), langRef.current);
     pushSessionMessage('guide', g.text);
     speakSequence([{ text: g.speak }]);
@@ -1085,9 +1321,10 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     micNote,
     micSupported,
     voiceAvailable,
+    recording,
     soundOn,
     input,
-    speakingCard,
+    speakingCardNpi,
     zipOpen,
     zipDraft,
     locationLabel,
@@ -1104,5 +1341,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     applyZip,
     seeAllInDirectory,
     openProfile,
+    cancelForNavigation,
+    restoreTurn,
   };
 }

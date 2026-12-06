@@ -100,11 +100,13 @@ export async function transcribeRecording(
   lang: Lang,
   fetchFn: typeof fetch = fetch,
   url: string = TRANSCRIBE_URL,
+  signal?: AbortSignal,
 ): Promise<{ transcript: string; source: 'fallback' }> {
   const res = await fetchFn(`${url}?lang=${lang}`, {
     method: 'POST',
     headers: { 'Content-Type': blob.type || 'audio/webm' },
     body: blob,
+    ...(signal ? { signal } : {}),
   });
   if (res.status === 503) {
     throw new TranscribeError('not-configured', 'voice transcription is not set up on the server');

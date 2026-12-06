@@ -1174,3 +1174,175 @@ Two causes, one in the network and one in the code:
   Also not verifiable here: whether the 15 s connect timeout is the
   right bound on a slow-but-working mobile network — it only fires
   when the handshake makes no progress at all.
+
+## Unified conversation (2026-12-06)
+
+Reviewed direction (council synthesis + critical reviewer verdict RETHINK,
+mandatory fixes applied). One voice control, one conversation bar, transcript
++ cards as the page's spine. `VOICE_LOGIC_VERSION =
+2026-12-06-unified-conversation`.
+
+- ONE CONVERSATION BAR, one mount, owned by `src/App.tsx` — fixed to the
+  viewport bottom on EVERY view (voice, landing, home, results, profile),
+  present on first paint, never unmounting on navigation. Single centred
+  bar, max-width 1120px (same as the conversation column), identical
+  geometry on all views; phones full-width minus 12px margins. App root
+  gets bottom padding from the measured bar height (ResizeObserver) + 24px
+  so the Footer is never covered. Print CSS hides bar + sheet.
+  Row A: presence pebble + "Care Guide" + last guide line (truncated) +
+  chevron; tap toggles the sheet (directory views) or scrolls to the
+  latest turn (voice view); unread dot + "New reply" when a reply lands
+  while the sheet is closed on a directory view. Row B: [Talk 56px,
+  min 200px desktop, accent-filled PRIMARY] [text input, flex] [Send,
+  SECONDARY outline]; phones stack Talk full-width above input+Send; Talk
+  first in reading/tab order; bar sits in the DOM before the footer.
+  Row C: status line left (aria-live polite; spoken-off idle reads
+  "Spoken replies off — I'll answer in writing"), spoken-replies toggle
+  right ("I'll read replies out loud", On/Off, aria-pressed); mic-error
+  notes replace the status text. Bar lifts with visualViewport above the
+  keyboard (single App-level implementation). Focusing the input changes
+  nothing else. Voice-unavailable: Talk renders white secondary,
+  accent-dark text, #4A7FB8 border, disabled, still visible, with the
+  noMicSupport note in Row C. Fallback recording status reads
+  "Recording — tap to stop" (EN + ES).
+  DELETED: all four old Talk render sites, the collapsed-vs-full composer
+  split and expand-on-focus, both "Spoken replies" header toggles, the
+  mic note's three homes, the "Back to Care Guide" bar.
+- ENGINE LIFT: `useAssistantEngine` (+ its single GeminiLiveVoice session)
+  lifted to App.tsx; VoiceGuide and directory views are pure renderers.
+  Guardrails, all verified in the smoke tests: navigation stops speech
+  AND cancels pending speech onDone side-effects (dialResult tel: /
+  directionsResult window.open gated on a navigation generation);
+  navigation cancels in-flight fallback recording + transcribe POST
+  (AbortController + generation checks after every await); mic never
+  sticks in transcribing/thinking on a new view; greeting fires ONLY on
+  the voice view AND after providers load (never on ?view=landing, never
+  before data loads); language-change re-greet never fires over directory
+  views; speaking highlight is by NPI (`speakingCardNpi`), never an
+  index; single focus owner (h1 on view change; bar input NEVER
+  auto-focused on navigation, only on user tap; the engine's
+  voice-unavailable input focus was removed so it cannot fight App's h1
+  focus); soundOn persists for the visit; input draft persists (same bar,
+  same mount — intended, not a leak); spoken-off is always visible
+  (toggle state + idle status line); Start over (landing + sheet) fully
+  resets the Live session, mic, interim and recording state; the 15 s
+  connect timeout's retry state surfaces in Row C.
+- PER-TURN STORE MODEL (explicit, in `src/lib/chatSession.ts`): the flat
+  store (one messages[], one global results/shown/suggestions/active/
+  lastMentionedIndex) could not represent per-turn cards. Now each turn
+  is stored explicitly: `{ id, userMessageId, kind
+  ('greeting'|'search'|'count'|'lookup'|'about'|'other'), searchRequest?,
+  results?, notices?, shown, suggestions?, lastMentionedIndex?,
+  highlightNpi?, highlightResult?, summary? }`; `ChatSession` is
+  `{ messages, turns, step, pending, active, lastSpoken, greeted }`.
+  messages[] remains the transcript source of truth; every message
+  carries the `turnId` of the turn it belongs to
+  (`pushSessionMessage` attaches to the latest turn and returns the
+  message id). Ordinal resolution ("call the first one") runs against
+  the LATEST turn's results only. `latestTurn()`, `createTurn(kind)`,
+  `updateTurn(id, patch)`, `buildTurnSummary(count, label, zip, lang)`
+  (EN `"3 Dental near 21044 — earlier search"`, no word "replaced").
+  Restore appends a NEW turn and never mutates history. Turn
+  continuation rule (engine `turnKindFor`): new turn for a new
+  search/refinement/count/about/bare ZIP; the latest turn is reused for
+  paging, "show them", lookups, call/directions, yes/no, navigation and
+  language switch. Navigation replies are spoken AFTER navigating
+  (engine persists at App level); pre-navigation speech is stopped by
+  `cancelForNavigation`.
+- TRANSCRIPT + CARDS ON THE PAGE (landing): one vertical flow, each turn
+  a group — user bubble → guide bubble → that turn's cards → follow-up
+  chips. The guide's intro bubble sits immediately above its cards; the
+  detached results section below the transcript is gone. Order inside a
+  results group: quiet count line → up to 3 cards → follow-ups → refine
+  chips. Card being read aloud keeps `.speaking-now` (by NPI). Count
+  stays a bubble + "Show them" chips; lookup highlights the referenced
+  card (single standalone card only if the provider is not in the current
+  results); site questions stay bubbles; empty results stay a bubble +
+  "Look farther out" / "Try something else". Scroll to the new guide
+  bubble BEFORE its cards enter (existing scrollIntoView, smooth unless
+  reduced motion). REPLACE RULE: "next"/"show me a few more" appends to
+  the SAME group (shown 3→6, count line updates). A new search/refinement
+  replaces the active set in the NEW turn's group; the previous turn keeps
+  its bubbles but its cards collapse to a one-line summary button
+  ("3 dentists near 21044 — earlier search"); tapping a summary RE-RUNS
+  that turn's search as a NEW turn. Only the latest turn ever shows full
+  cards. Turns older than the latest two collapse behind an "Earlier in
+  this conversation" disclosure. Count-only and site-question turns get no
+  summary line (they have no cards).
+- DIRECTORY VIEWS — BOTTOM-ANCHORED SHEET (reviewer replacement for the
+  Guide Band: NO top band, NO "new answer" chip, NO auto-scroll of the
+  directory): Row A toggles a sheet expanding UPWARD from the bar itself
+  (the dock panel reborn as the bar's own expansion — same mount, same
+  session, same Talk button). Latest turn only (latest user bubble, latest
+  guide bubble, that turn's cards max 3, suggestion chips) + quiet "See
+  the whole conversation" link (navigates to the voice view) + quiet
+  Start over link. Collapses back to the bar. Never auto-opens; never
+  scrolls the page; never pushes the directory down (overlays upward);
+  directory stays usable, keeps its scroll position. If no conversation
+  yet: greeting + location line + starter chips. Profile views: text-only
+  (the profile IS the card); if the latest turn is a different search,
+  the sheet shows its text plus a "Show these providers" action that
+  navigates to results. `src/components/AssistantDock.tsx` DELETED (peek
+  becomes Row A's preview; panel becomes the sheet). "See all in the
+  directory" keeps its current mapping; the spoken confirmation is no
+  longer cut off by navigation because the engine is App-level.
+- MOTION (transitions only, zero keyframes — reviewer fixes applied): NO
+  exit-before-enter. Replaced sets change in place: removed cards
+  disappear instantly (no height animation). New cards enter opacity 0 +
+  translateY(12px) → final, 280ms cubic-bezier(0.22, 1, 0.36, 1). Bubbles
+  220ms ease, translateY(8px). NO stagger on repeat requests (stagger
+  0/60/120ms capped at three ONLY on the first result set of the visit;
+  later sets enter together). NEVER remount an unchanged NPI: keys are
+  the NPI alone. Reduced-motion: CSS durations collapse to 0.01ms AND JS
+  stagger timers collapse too (`src/lib/motion.ts`: `reducedMotion()`,
+  `staggerDelayMs`, `enterDelayMs`). Interim transcript bubble gets
+  opacity only, 140ms, no translate. Scroll to the new guide bubble
+  before its cards enter.
+- STAYS: hero photo + eyebrow + visible serif headline; greeting bubble;
+  location line with inline ZIP change; all six starter chips;
+  suggestion/follow-up/refine chips; count line; provider cards
+  (Call/Directions/View profile); "See all in the directory"; category
+  strip (landing, below the transcript); scope footnote (landing);
+  Browse the full directory / Help / Start over (landing footer actions,
+  plus Start over in the sheet); engine, session store (remodelled),
+  assistant logic, Gemini Live + fallback + timeout; TalkButton
+  component, its labels, its status line; design system; single polite
+  live region (completed replies only); reduced-motion gating on scroll
+  paths.
+- Incidental fix found by the grep checks: `.map-pin .pin-num` used
+  `font-weight: 700`, the only weight above 600 in the stylesheet —
+  dropped to 600 (pre-existing, outside the redesign).
+- Verification (2026-12-06): `npm run build` clean (tsc + Vite);
+  `npm run test:voice` 355 passed, 0 failed (was 301; +54 new
+  unified-conversation checks — bar geometry, single TalkButton mount,
+  sheet, per-turn store behaviour incl. history-unmutated restore,
+  motion stagger, engine guardrails, new i18n strings EN/ES);
+  `node scripts/contrast-check.mjs` all pass (no new colours).
+  Headless-browser verification added as
+  `scripts/verify-unified.mjs` (real Chromium over CDP, drives the
+  preview server): 32/32 pass — exactly one Talk button on voice,
+  results, profile and classic landing views; greeting + all six starter
+  chips on first paint; transcript card after a typed message; cards
+  replace, not duplicate, on a new request (old turn → summary button,
+  wording drops "replaced"); summary restore appends a NEW turn; sheet
+  opens/closes from Row A, shows the latest turn's cards (max 3), never
+  auto-opens, no second Talk mount while open; profile sheet is text-only
+  with "Show these providers"; no greeting fires on ?view=landing.
+  Screenshots (desktop 1280 + phone 390, voice view and phone results
+  sheet) inspected: single bar, Talk stacked full-width on phones, sheet
+  expanding upward over the directory. `npm run preview`: home 200;
+  served JS bundle hash matches the fresh dist build and contains
+  `2026-12-06-unified-conversation`. Greps: zero Web Audio terms
+  (AudioContext/AudioWorklet/ScriptProcessorNode/AnalyserNode/
+  speechSynthesis/SpeechRecognition) in src, functions and the built
+  bundle — the four source hits are comments in geminiLive.ts /
+  recordFallback.ts stating those APIs are NOT used; zero emoji/dingbats;
+  zero `@keyframes`; "microphone" only in the micDenied permission copy
+  in i18n.ts; zero font weights above 600 after the pin fix.
+- Not verifiable from this VM: live-browser visual proof on a REAL phone
+  viewport (headless 390px emulation is not a phone) and the real iPhone
+  recording round-trip — tap Talk, speak, transcript feeds the
+  conversation, reply spoken by the Live session — which needs the user's
+  phone after deploy (and a real Live WebSocket, which this VM's egress
+  blocks). Also not verified live: the visualViewport keyboard lift on a
+  real phone keyboard, and the Talk tap → Live connect path end to end.

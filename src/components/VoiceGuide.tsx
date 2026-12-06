@@ -1,150 +1,254 @@
 // Voice-first home: a warm conversational guide ("Care Guide") that talks
 // the user through finding care. Gemini Live listens and speaks every
-// reply out loud (the Nov 2025 prototype failed exactly here:
-// transcription only, no spoken reply — this screen never does that).
-// Everything the voice can do is also tappable/typable, so a browser
-// without voice support still works fully.
+// reply out loud. Everything the voice can do is also tappable/typable,
+// so a browser without voice support still works fully.
 //
-// First paint on a phone, in order: slim top bar (presence + language +
-// spoken-replies toggle), the eyebrow + visible serif headline + warm hero
-// photo, then the conversation — greeting bubble, location line, all six
-// starter chips — with the composer at the end of the transcript, plus a
-// collapsed bar pinned to the bottom that carries the Talk button beside
-// the text placeholder and expands into the full composer on focus/tap. On desktop the hero is two columns (photo + promise on the
-// left, conversation on the right) so the page feels complete instead of
-// a narrow column in a wide viewport.
+// This file is a PURE RENDERER: the engine lives at App level
+// (useAssistantEngine) and is passed in as a prop, with the session
+// store as the single source of truth. First paint on a phone, in
+// order: slim top bar (presence + language), the eyebrow + visible
+// serif headline + warm hero photo, then the conversation — greeting
+// bubble, location line, all six starter chips — with the single
+// conversation bar fixed to the bottom of the viewport (owned by
+// App.tsx, not this file).
 //
-// The conversation logic lives in useAssistantEngine (shared with the
-// floating AssistantDock on the directory views); this file is the
-// full-page presentation. The conversation itself survives navigation
-// because it lives in the session store, not in this component.
-import { useEffect, useRef, useState } from 'react';
+// THE CONVERSATION IS THE PAGE'S SPINE: one vertical flow, each turn a
+// group — user bubble → guide bubble → that turn's cards → follow-up
+// chips. The guide's intro bubble sits immediately above the cards it
+// introduces. There is no detached results section below the transcript:
+// cards render INSIDE their turn. Order inside a results group: quiet
+// count line → up to 3 cards → follow-ups → refine chips. Only the
+// latest turn ever shows full cards; an older turn keeps its bubbles
+// but its cards collapse to a one-line summary button ("3 dentists near
+// 21044 — earlier search") that RE-RUNS that turn's search as a NEW
+// turn — history is never mutated. Count-only and site-question turns
+// have no cards, so they get no summary line. Turns older than the
+// latest two collapse behind an "Earlier in this conversation"
+// disclosure. Within one request, "next" appends to the SAME group
+// (shown 3→6, count line updates); across requests a new search
+// replaces the active set in the NEW turn's group.
+//
+// Motion (transitions only, zero keyframes): new cards enter opacity 0
+// + translateY(12px) → final, 280ms cubic-bezier(0.22, 1, 0.36, 1);
+// bubbles 220ms ease, translateY(8px); stagger 0/60/120ms capped at
+// three ONLY on the first result set of the visit. Keys are the NPI
+// alone, so an unchanged provider never remounts. Reduced motion
+// collapses CSS durations to 0.01ms and the JS stagger timers to 0.
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { QUICK_CHIPS, VOICE_LOGIC_VERSION } from '../lib/voice';
 import type { Lang } from '../lib/voice';
-import { useAssistantEngine } from '../lib/useAssistantEngine';
+import type { AssistantEngine } from '../lib/useAssistantEngine';
 import { BROWSE_CATEGORIES } from '../lib/data';
 import { searchRequestToDirectory } from '../lib/assistant';
+import type { ChatMessage, Turn } from '../lib/chatSession';
 import AssistantResultCard from './AssistantResultCard';
-import TalkButton, { PresencePebble, talkStatusLine } from './TalkButton';
-import { ChevronIcon, HeartIcon, SoundLineIcon } from './icons';
-import type { AppState, Navigate } from '../App';
+import { PresencePebble } from './TalkButton';
+import { ChevronIcon, HeartIcon } from './icons';
+import type { Navigate } from '../App';
 
 function reducedMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export default function VoiceGuide({ providers, state, navigate, lang, onLangChange }: {
-  providers: Parameters<typeof useAssistantEngine>[0]['providers'];
-  state: AppState;
-  navigate: Navigate;
-  lang: Lang;
-  onLangChange: (l: Lang) => void;
+/** One chat bubble. New bubbles slide in (220ms ease, translateY(8px));
+ * the state flip happens in an effect, so the enter state is painted
+ * before the transition starts. */
+function Bubble({ m, s, isLastGuide, lastGuideRef }: {
+  m: ChatMessage;
+  s: AssistantEngine['s'];
+  isLastGuide: boolean;
+  lastGuideRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  const engine = useAssistantEngine({ providers, state, navigate, lang, onLangChange });
-  const { session, s } = engine;
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [keyboardOffset, setKeyboardOffset] = useState(0);
-
-  // Keep the latest message in view — on completed messages only, never
-  // on interim transcript updates, and never smooth-scrolling when the
-  // visitor asked for reduced motion.
+  const [entered, setEntered] = useState(false);
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
-  }, [session.messages]);
-
-  // Lift the composer above the on-screen keyboard: the visual viewport
-  // shrinks when the keyboard opens, and the sticky composer follows it.
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const onResize = () => {
-      setKeyboardOffset(composerOpen ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0);
-    };
-    vv.addEventListener('resize', onResize);
-    onResize();
-    return () => vv.removeEventListener('resize', onResize);
-  }, [composerOpen]);
-
-  useEffect(() => {
-    if (composerOpen) engine.inputRef.current?.focus();
-  }, [composerOpen]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const shownResults = session.results?.slice(0, session.shown) ?? [];
-  const hasUserMessage = session.messages.some((m) => m.from === 'user');
-  const firstMessage = session.messages[0];
-  const restMessages = session.messages.slice(1);
-  const lastGuide = [...session.messages].reverse().find((m) => m.from === 'guide');
-
-  function renderBubble(m: { id: number; from: 'guide' | 'user'; text: string }) {
-    if (m.from === 'guide') {
-      return (
-        <div key={m.id} className="bubble bubble-guide">
-          <div className="bubble-head">
-            <PresencePebble size={28} />
-            <span className="bubble-name">{s.guideName}</span>
-          </div>
-          <p>{m.text}</p>
-        </div>
-      );
-    }
+    const t = setTimeout(() => setEntered(true), 0);
+    return () => clearTimeout(t);
+  }, []);
+  if (m.from === 'guide') {
     return (
-      <div key={m.id} className="bubble bubble-user">
+      <div ref={isLastGuide ? lastGuideRef : undefined} className={`bubble bubble-guide${entered ? '' : ' bubble-enter'}`}>
+        <div className="bubble-head">
+          <PresencePebble size={28} />
+          <span className="bubble-name">{s.guideName}</span>
+        </div>
         <p>{m.text}</p>
       </div>
     );
   }
-
-  function submitInput() {
-    const t = engine.input;
-    engine.setInput('');
-    engine.handleUserText(t);
-  }
-
-  const composer = composerOpen ? (
-    <div className="composer-full">
-      <div className="composer-row">
-        <input
-          ref={engine.inputRef}
-          className="text-input voice-input"
-          value={engine.input}
-          onChange={(e) => engine.setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submitInput(); } }}
-          placeholder={s.typePlaceholder}
-          aria-label={s.typePlaceholder}
-        />
-        <button className="btn btn-primary" type="button" disabled={!engine.input.trim()} onClick={submitInput}>{s.send}</button>
-        <div className="composer-talk">
-          <TalkButton mic={engine.mic} s={s} onTap={engine.onMicTap} />
-        </div>
-      </div>
-      <p className="talk-status" aria-live="polite">{talkStatusLine(engine.mic, s)}</p>
-    </div>
-  ) : (
-    // Collapsed dock: the Talk button sits beside the text placeholder
-    // so voice is visible on first paint — the old collapsed bar looked
-    // like a text-only input, and visitors looking for voice had no
-    // reason to tap it. One composer, not two: tapping the placeholder
-    // expands the same full composer (which also carries Talk).
-    <div className="composer-collapsed-row">
-      <div className="composer-talk">
-        <TalkButton mic={engine.mic} s={s} onTap={engine.onMicTap} />
-      </div>
-      <button
-        type="button"
-        className="composer-collapsed"
-        onClick={() => setComposerOpen(true)}
-        aria-label={s.typePlaceholder}
-      >
-        {s.typePlaceholder}
-      </button>
+  return (
+    <div className={`bubble bubble-user${entered ? '' : ' bubble-enter'}`}>
+      <p>{m.text}</p>
     </div>
   );
+}
+
+/** One turn group: its bubbles, then — for the latest turn only — its
+ * cards; for older turns with cards, a one-line summary button that
+ * restores the search as a new turn. */
+function TurnGroup({ turn, messages, isLatest, staggerFirstSet, engine, navigate, lang, lastGuideMsgId, lastGuideRef }: {
+  turn: Turn;
+  messages: ChatMessage[];
+  isLatest: boolean;
+  staggerFirstSet: boolean;
+  engine: AssistantEngine;
+  navigate: Navigate;
+  lang: Lang;
+  lastGuideMsgId: number;
+  lastGuideRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const { s } = engine;
+  const shownResults = turn.results?.slice(0, turn.shown) ?? [];
+  return (
+    <div className="turn-group" data-turn-id={turn.id} id={isLatest ? 'latest-turn' : undefined}>
+      {messages.map((m) => (
+        <Bubble key={m.id} m={m} s={s} isLastGuide={m.from === 'guide' && m.id === lastGuideMsgId} lastGuideRef={lastGuideRef} />
+      ))}
+      {/* A looked-up provider that is NOT among this turn's results gets
+          a single standalone card, right after the bubbles. A provider
+          already in the results is highlighted in place instead. */}
+      {turn.highlightResult && (
+        <ul className="voice-card-list">
+          <AssistantResultCard
+            key={turn.highlightResult.provider.npi}
+            scored={turn.highlightResult}
+            index={0}
+            speaking={engine.speakingCardNpi === turn.highlightResult.provider.npi}
+            highlighted={turn.highlightNpi === turn.highlightResult.provider.npi}
+            s={s}
+            navigate={navigate}
+          />
+        </ul>
+      )}
+      {isLatest && turn.results !== null && (
+        <section className="voice-results" aria-label="Results">
+          <p className="results-quiet">
+            {s.resultsCount(turn.results.length)}
+            {turn.results.length > 0 ? ` · ${s.showing(1, turn.shown, turn.results.length)}` : ''}
+          </p>
+          {turn.notices.map((n, i) => (
+            <p key={i} className="data-notice voice-notice-inline">{n}</p>
+          ))}
+          {turn.results.length === 0 ? (
+            <div className="empty-results">
+              <h2>{s.emptyTitle}</h2>
+              <p>{s.emptyBody}</p>
+              <div className="voice-followups" style={{ justifyContent: 'center' }}>
+                <button className="btn btn-primary" onClick={() => engine.handleUserText(lang === 'es' ? 'más lejos' : 'farther')}>{s.lookFarther}</button>
+                <button className="btn btn-outline" onClick={engine.startOver}>{s.trySomethingElse}</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <ul className="voice-card-list">
+                {shownResults.map((r, i) => (
+                  <AssistantResultCard
+                    key={r.provider.npi}
+                    scored={r}
+                    index={i}
+                    speaking={engine.speakingCardNpi === r.provider.npi}
+                    highlighted={turn.highlightNpi === r.provider.npi}
+                    s={s}
+                    navigate={navigate}
+                    animateIn
+                    animateIndex={i}
+                    firstSet={staggerFirstSet}
+                  />
+                ))}
+              </ul>
+              <div className="voice-chips voice-refine-chips">
+                <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'acepta pacientes nuevos' : 'accepting new patients')}>{s.acceptingOnly}</button>
+                <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'doctora' : 'female provider')}>{s.femaleDoctor}</button>
+                <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'hombre' : 'male provider')}>{s.maleDoctor}</button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+      {/* Follow-up / suggestion chips for the latest turn only. */}
+      {isLatest && turn.suggestions.length > 0 && (
+        <section className="voice-suggestions" aria-label="Suggested replies">
+          {turn.suggestions.map((sug) => (
+            <button key={sug.label} className="chip chip-suggested" onClick={() => engine.onSuggestion(sug)}>
+              {sug.label}
+            </button>
+          ))}
+        </section>
+      )}
+      {/* Older turns keep their bubbles; their cards collapse to a
+          one-line summary. Tapping it re-runs the search as a NEW turn
+          — the old turn is never mutated. */}
+      {!isLatest && turn.summary && (
+        <button type="button" className="turn-summary" onClick={() => engine.restoreTurn(turn.id)}>
+          {turn.summary}
+          <ChevronIcon size={16} direction="right" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export default function VoiceGuide({ engine, navigate, lang, onLangChange }: {
+  engine: AssistantEngine;
+  navigate: Navigate;
+  lang: Lang;
+  onLangChange: (l: Lang) => void;
+}) {
+  const { session, s } = engine;
+  const lastGuideRef = useRef<HTMLDivElement | null>(null);
+  const [interimEntered, setInterimEntered] = useState(false);
+
+  // Scroll to the new guide bubble BEFORE its cards enter: a layout
+  // effect runs before the browser paints the entering cards (which
+  // start at opacity 0 and take 280ms), so the bubble is in view
+  // first. Completed messages only, never interim updates, and never
+  // smooth-scrolling when the visitor asked for reduced motion.
+  useLayoutEffect(() => {
+    lastGuideRef.current?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+  }, [session.messages]);
+
+  // The interim transcript bubble gets opacity only, 140ms, no translate.
+  useEffect(() => {
+    if (!engine.interim) { setInterimEntered(false); return; }
+    const t = setTimeout(() => setInterimEntered(true), 0);
+    return () => clearTimeout(t);
+  }, [engine.interim]);
+
+  const turns = session.turns;
+  const hasUserMessage = session.messages.some((m) => m.from === 'user');
+  const lastGuide = [...session.messages].reverse().find((m) => m.from === 'guide');
+  const lastGuideMsgId = lastGuide?.id ?? -1;
+  const messagesByTurn = (turnId: number) => session.messages.filter((m) => m.turnId === turnId);
+  // Stagger applies ONLY to the first result set of the visit: if more
+  // than one turn has cards, the latest set enters together.
+  const setsWithCards = turns.filter((t) => (t.results?.length ?? 0) > 0).length;
+  const staggerFirstSet = setsWithCards <= 1;
+  const latestTurnId = turns.length > 0 ? turns[turns.length - 1].id : -1;
+  const visibleTurns = turns.slice(-2);
+  const olderTurns = turns.slice(0, -2);
+  const greetingTurn = turns.find((t) => t.kind === 'greeting');
+
+  function renderTurn(turn: Turn) {
+    return (
+      <TurnGroup
+        key={turn.id}
+        turn={turn}
+        messages={messagesByTurn(turn.id)}
+        isLatest={turn.id === latestTurnId}
+        staggerFirstSet={staggerFirstSet}
+        engine={engine}
+        navigate={navigate}
+        lang={lang}
+        lastGuideMsgId={lastGuideMsgId}
+        lastGuideRef={lastGuideRef}
+      />
+    );
+  }
 
   return (
     <main className="voice-page" id="main" data-voice-logic={VOICE_LOGIC_VERSION}>
       <div className="voice-col">
-        {/* Slim top bar: presence, language, voice toggle. */}
+        {/* Slim top bar: presence + language. The spoken-replies toggle
+            lives in the conversation bar's Row C, not here. */}
         <div className="guide-topbar">
           <span className="presence">
             <PresencePebble />
@@ -156,15 +260,6 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
               <button className={lang === 'en' ? 'lang-btn active' : 'lang-btn'} onClick={() => onLangChange('en')} aria-pressed={lang === 'en'}>English</button>
               <button className={lang === 'es' ? 'lang-btn active' : 'lang-btn'} onClick={() => onLangChange('es')} aria-pressed={lang === 'es'}>Español</button>
             </div>
-            <button
-              className="tool-btn"
-              onClick={engine.toggleSound}
-              aria-pressed={engine.soundOn}
-              aria-label={engine.soundOn ? s.spokenRepliesOn : s.spokenRepliesOff}
-            >
-              <SoundLineIcon size={18} />
-              <span>{engine.soundOn ? s.spokenRepliesOn : s.spokenRepliesOff}</span>
-            </button>
           </div>
         </div>
 
@@ -184,147 +279,62 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
             </figure>
           </div>
           <div className="voice-hero-chat">
-            {/* Conversation — the greeting bubble is the single seeded greeting. */}
+            {/* Conversation — the transcript is the page's spine: one
+                vertical flow, each turn a group. */}
             <section className="voice-chat" aria-label="Conversation with Care Guide">
-          {firstMessage && renderBubble(firstMessage)}
-
-          {/* Quiet context line directly under the greeting. */}
-          <p className="context-line">
-            <span>{s.yourLocation}: <strong>{engine.locationLabel}</strong></span>
-            <button className="inline-link" onClick={() => engine.setZipOpen(!engine.zipOpen)}>{s.changeLocation}</button>
-            {engine.zipOpen && (
-              <span className="zip-inline">
-                <input
-                  className="text-input zip-input"
-                  inputMode="numeric"
-                  maxLength={5}
-                  placeholder="21044"
-                  value={engine.zipDraft}
-                  onChange={(e) => engine.setZipDraft(e.target.value.replace(/\D/g, ''))}
-                  onKeyDown={(e) => { if (e.key === 'Enter') engine.applyZip(); }}
-                  aria-label="ZIP code"
-                />
-                <button className="btn btn-primary btn-sm" onClick={engine.applyZip}>OK</button>
-              </span>
-            )}
-          </p>
-
-          {/* Starter chips in first-person voice, under the greeting — all
-              six, so the column feels complete on first paint instead of
-              ending in empty space. */}
-          {!hasUserMessage && (
-            <div className="voice-chips" aria-label="Quick choices">
-              {QUICK_CHIPS.map((chip) => (
-                <button key={chip.id} className="chip" onClick={() => engine.onChipTap(lang === 'es' ? chip.labelEs : chip.labelEn)}>
-                  {lang === 'es' ? chip.labelEs : chip.labelEn}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {restMessages.map(renderBubble)}
-          {engine.interim && (
-            <div className="bubble bubble-interim" aria-live="off" aria-label={s.hearingNow}>
-              <p>“{engine.interim}…”</p>
-            </div>
-          )}
-          <div ref={chatEndRef} />
-        </section>
-
-        {/* One visually hidden polite status announces ONLY completed guide
-            replies — the transcript itself carries no live region. */}
-        <div className="visually-hidden" aria-live="polite">{lastGuide?.text ?? ''}</div>
-
-        {/* The tap-triggered mic note lives in the sticky dock, right
-            above the Talk button, not in the transcript flow: on an
-            unsupported browser the "can't listen" note is impossible to
-            miss after tapping, wherever the transcript has scrolled to.
-            (The always-on "this browser can't listen" line below only
-            renders when NO voice path works — Live streaming or the
-            MediaRecorder fallback — so iPhones with the fallback never
-            see it.) */}
-        {!engine.voiceAvailable && (
-          <p className="voice-note">{s.noMicSupport}</p>
-        )}
-
-        {/* Contextual quick replies — follow-ups for the last answer */}
-        {session.suggestions.length > 0 && (
-          <section className="voice-suggestions" aria-label="Suggested replies">
-            {session.suggestions.map((sug) => (
-              <button key={sug.label} className="chip chip-suggested" onClick={() => engine.onSuggestion(sug)}>
-                {sug.label}
-              </button>
-            ))}
-          </section>
-        )}
-
-        {/* Results as recommendations: the guide's intro is already a bubble
-            in the flow above; the cards render directly beneath it here. */}
-        {session.results !== null && (
-          <section className="voice-results" aria-label="Results">
-            <p className="results-quiet">
-              {s.resultsCount(session.results.length)}
-              {session.results.length > 0 ? ` · ${s.showing(1, session.shown, session.results.length)}` : ''}
-            </p>
-            {session.notices.map((n, i) => (
-              <p key={i} className="data-notice voice-notice-inline">{n}</p>
-            ))}
-            {session.results.length === 0 ? (
-              <div className="empty-results">
-                <h2>{s.emptyTitle}</h2>
-                <p>{s.emptyBody}</p>
-                <div className="voice-followups" style={{ justifyContent: 'center' }}>
-                  <button className="btn btn-primary" onClick={() => engine.handleUserText(lang === 'es' ? 'más lejos' : 'farther')}>{s.lookFarther}</button>
-                  <button className="btn btn-outline" onClick={engine.startOver}>{s.trySomethingElse}</button>
-                </div>
-              </div>
-            ) : (
-              <>
-                <ul className="voice-card-list">
-                  {shownResults.map((r, i) => (
-                    <AssistantResultCard
-                      key={r.provider.npi + i}
-                      scored={r}
-                      index={i}
-                      speaking={engine.speakingCard === i}
-                      s={s}
-                      navigate={navigate}
-                    />
-                  ))}
-                </ul>
-                <div className="voice-followups" role="group" aria-label="What next">
-                  {session.shown < session.results.length && (
-                    <button className="btn btn-primary" onClick={() => engine.handleUserText(lang === 'es' ? 'siguiente' : 'next')}>{s.nextResults}</button>
+              {olderTurns.length > 0 && (
+                <details className="earlier-disclosure">
+                  <summary>{s.earlierConversation}</summary>
+                  {olderTurns.map(renderTurn)}
+                </details>
+              )}
+              {visibleTurns.map((turn) => (
+                <Fragment key={turn.id}>
+                  {renderTurn(turn)}
+                  {/* Quiet context line + starter chips, directly under
+                      the greeting, only until the first user message. */}
+                  {greetingTurn && turn.id === greetingTurn.id && !hasUserMessage && (
+                    <>
+                      <p className="context-line">
+                        <span>{s.yourLocation}: <strong>{engine.locationLabel}</strong></span>
+                        <button className="inline-link" onClick={() => engine.setZipOpen(!engine.zipOpen)}>{s.changeLocation}</button>
+                        {engine.zipOpen && (
+                          <span className="zip-inline">
+                            <input
+                              className="text-input zip-input"
+                              inputMode="numeric"
+                              maxLength={5}
+                              placeholder="21044"
+                              value={engine.zipDraft}
+                              onChange={(e) => engine.setZipDraft(e.target.value.replace(/\D/g, ''))}
+                              onKeyDown={(e) => { if (e.key === 'Enter') engine.applyZip(); }}
+                              aria-label="ZIP code"
+                            />
+                            <button className="btn btn-primary btn-sm" onClick={engine.applyZip}>OK</button>
+                          </span>
+                        )}
+                      </p>
+                      <div className="voice-chips" aria-label="Quick choices">
+                        {QUICK_CHIPS.map((chip) => (
+                          <button key={chip.id} className="chip" onClick={() => engine.onChipTap(lang === 'es' ? chip.labelEs : chip.labelEn)}>
+                            {lang === 'es' ? chip.labelEs : chip.labelEn}
+                          </button>
+                        ))}
+                      </div>
+                    </>
                   )}
-                  <button className="btn btn-outline" onClick={() => engine.handleUserText(lang === 'es' ? 'llamar' : 'call')}>{s.callFirst}</button>
-                  <button className="btn btn-outline" onClick={() => engine.handleUserText(lang === 'es' ? 'direcciones' : 'directions')}>{s.directionsFirst}</button>
-                  <button className="btn btn-outline" onClick={() => engine.handleUserText(lang === 'es' ? 'más cerca' : 'nearer')}>{s.nearer}</button>
-                  <button className="btn btn-outline" onClick={() => engine.handleUserText(lang === 'es' ? 'más lejos' : 'farther')}>{s.farther}</button>
-                  <button className="btn btn-secondary" onClick={engine.seeAllInDirectory}>{s.seeAllResults}</button>
+                </Fragment>
+              ))}
+              {engine.interim && (
+                <div className={`bubble bubble-interim${interimEntered ? '' : ' interim-enter'}`} aria-live="off" aria-label={s.hearingNow}>
+                  <p>“{engine.interim}…”</p>
                 </div>
-                <div className="voice-chips voice-refine-chips">
-                  <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'acepta pacientes nuevos' : 'accepting new patients')}>{s.acceptingOnly}</button>
-                  <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'doctora' : 'female provider')}>{s.femaleDoctor}</button>
-                  <button className="chip" onClick={() => engine.handleUserText(lang === 'es' ? 'hombre' : 'male provider')}>{s.maleDoctor}</button>
-                </div>
-              </>
-            )}
-          </section>
-        )}
+              )}
+            </section>
 
-        {/* Composer at the end of the transcript + collapsed bar pinned
-            to the bottom that expands into it on focus/tap. The
-            tap-triggered mic note sits in the dock, directly above the
-            Talk button, so a tap that can't listen still answers. */}
-        <div
-          className="composer-dock"
-          style={keyboardOffset > 0 ? { transform: `translateY(${-keyboardOffset}px)` } : undefined}
-        >
-          {engine.micNote && (
-            <p className="voice-note composer-note" role="status">{engine.micNote}</p>
-          )}
-          {composer}
-        </div>
+            {/* One visually hidden polite status announces ONLY completed
+                guide replies — the transcript itself carries no live region. */}
+            <div className="visually-hidden" aria-live="polite">{lastGuide?.text ?? ''}</div>
           </div>
         </div>
 
