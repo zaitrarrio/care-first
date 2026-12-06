@@ -28,6 +28,11 @@ import {
 } from './geminiLive';
 import type { MicState } from './geminiLive';
 import {
+  RecordFallback, TranscribeError, pickVoicePath, recordFallbackSupported,
+  transcribeRecording,
+} from './recordFallback';
+import type { VoicePath } from './recordFallback';
+import {
   getSession, pushSessionMessage, resetSession, subscribeSession, updateSession,
 } from './chatSession';
 import type { ChatSession, Suggestion } from './chatSession';
@@ -56,6 +61,10 @@ export interface AssistantEngine {
   interim: string;
   micNote: string | null;
   micSupported: boolean;
+  /** True when voice input can work at all on this browser — Live
+   * streaming OR the MediaRecorder fallback. The "can't listen" note is
+   * only honest when this is false. */
+  voiceAvailable: boolean;
   soundOn: boolean;
   input: string;
   speakingCard: number;
@@ -93,10 +102,11 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   const [speakingCard, setSpeakingCard] = useState(-1);
   const [zipDraft, setZipDraft] = useState('');
   const [zipOpen, setZipOpen] = useState(false);
-  const [micNoteKind, setMicNoteKind] = useState<'noMic' | 'denied' | 'needsSetup' | 'voiceError' | null>(null);
+  const [micNoteKind, setMicNoteKind] = useState<'noMic' | 'denied' | 'needsSetup' | 'voiceError' | 'transcribeError' | null>(null);
   const micNote = micNoteKind === 'noMic' ? s.noMicSupport
     : micNoteKind === 'denied' ? s.micDenied
     : micNoteKind === 'needsSetup' ? s.voiceNeedsSetup
+    : micNoteKind === 'transcribeError' ? s.voiceTranscribeError
     : micNoteKind === 'voiceError' ? s.voiceError : null;
 
   const soundRef = useRef(true);
@@ -106,7 +116,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   // visitor asks to talk. Its events delegate through refs so they always
   // reach the latest handlers, not the render that created the session.
   const liveRef = useRef<GeminiLiveVoice | null>(null);
-  const handleUserTextRef = useRef<(raw: string) => void>(() => undefined);
+  const handleUserTextRef = useRef<(raw: string, opts?: { transcriptSource?: 'live' | 'fallback' }) => void>(() => undefined);
   const queueRef = useRef<{ text: string; cardIndex?: number }[]>([]);
   const queueDoneRef = useRef<(() => void) | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -127,17 +137,61 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
 
   const locationLabel = `${titleCase(state.location.city)}, MD ${state.location.zip}`;
   const micSupported = liveVoiceSupported();
+  // Which voice input path this browser can use. The Live streaming path
+  // is primary; the MediaRecorder fallback only engages where it is
+  // unavailable (iPhone); 'none' means neither works.
+  const voicePath: VoicePath = pickVoicePath({
+    liveSupported: micSupported,
+    recorderSupported: recordFallbackSupported(),
+  });
+  const voiceAvailable = voicePath !== 'none';
+  // Mirrors of render state for handlers that run after a render (Live
+  // session status callbacks, the recorder's auto-stop): they must see
+  // the mic state and voice path as they are now, not as they were when
+  // the session was created.
+  const micRef = useRef(mic);
+  micRef.current = mic;
+  const voicePathRef = useRef(voicePath);
+  voicePathRef.current = voicePath;
+  // A fallback recording in flight: while true, the Live session is
+  // speak-only and its status changes must not drive the mic state or
+  // notes — the recording/transcription flow owns them.
+  const fallbackRef = useRef<RecordFallback | null>(null);
+  const fallbackActiveRef = useRef(false);
+
+  /** What the mic returns to when a spoken reply finishes: back to live
+   * listening while the Live session is open and capturing; back to idle
+   * in fallback mode, where nothing is listening until the next tap. */
+  function micAfterSpeech(): MicState {
+    if (voicePathRef.current === 'record') return 'idle';
+    return liveRef.current?.connected && !liveRef.current.isMuted ? 'listening' : 'idle';
+  }
 
   function getLive(): GeminiLiveVoice {
     if (!liveRef.current) {
       liveRef.current = new GeminiLiveVoice({
         lang: langRef.current,
+        // In fallback mode the session is speak-only: the browser cannot
+        // stream mic audio to Live, so capture is off and the session
+        // never reports 'unsupported' for a missing capture path.
+        enableCapture: micSupported,
         events: {
           onStatus: (status) => {
+            // Fallback mode: the Live session is speak-only. Its status
+            // changes must never drive the mic state or notes — the
+            // recording/transcription flow owns those, and a failed
+            // session just means replies stay text-only.
+            if (voicePathRef.current === 'record') return;
             switch (status) {
               case 'ready':
                 setMicNoteKind(null);
-                setMic(liveRef.current?.isMuted ? 'idle' : 'listening');
+                // Only take over from 'connecting': a 'ready' that lands
+                // after the visitor moved on (typed a message, which
+                // reset the mic to idle) must not yank them back into
+                // 'listening'.
+                if (micRef.current === 'connecting') {
+                  setMic(liveRef.current?.isMuted ? 'idle' : 'listening');
+                }
                 break;
               case 'connecting':
               case 'reconnecting':
@@ -197,8 +251,10 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       setSpeakingCard(-1);
       const done = queueDoneRef.current;
       queueDoneRef.current = null;
-      // Back to listening while the live session is open; idle otherwise.
-      setMic(liveRef.current?.connected && !liveRef.current.isMuted ? 'listening' : 'idle');
+      // Back to listening while the live session is open and capturing;
+      // back to idle in fallback mode, where nothing is listening until
+      // the next tap.
+      setMic(micAfterSpeech());
       done?.();
       return;
     }
@@ -215,7 +271,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     queueDoneRef.current = null;
     liveRef.current?.interruptSpeech();
     if (!soundRef.current || items.length === 0) {
-      setMic(liveRef.current?.connected && !liveRef.current.isMuted ? 'listening' : 'idle');
+      setMic(micAfterSpeech());
       setSpeakingCard(-1);
       onDone?.();
       return;
@@ -236,7 +292,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     queueRef.current = [];
     queueDoneRef.current = null;
     liveRef.current?.interruptSpeech();
-    setMic(liveRef.current?.connected && !liveRef.current.isMuted ? 'listening' : 'idle');
+    setMic(micAfterSpeech());
     setSpeakingCard(-1);
   }
 
@@ -398,10 +454,17 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
   }
 
   // --- Conversation ---
-  function handleUserText(raw: string) {
+  // `opts.transcriptSource` marks where a transcript came from, for
+  // debugging only — it is stored on the user message in the session
+  // store and never shown to the visitor. Live transcripts pass nothing
+  // (undefined); fallback transcripts pass 'fallback'.
+  function handleUserText(raw: string, opts?: { transcriptSource?: 'live' | 'fallback' }) {
     const text = raw.trim();
     if (!text) return;
-    pushSessionMessage('user', text);
+    pushSessionMessage('user', text, opts?.transcriptSource);
+    if (opts?.transcriptSource === 'fallback') {
+      console.debug('[care-guide] transcript via MediaRecorder fallback');
+    }
     const intent: Intent = parseInput(text, langRef.current);
     const sess = getSession();
     const results = sess.results;
@@ -825,13 +888,27 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       stopAllSpeech();
       return;
     }
+    // A fallback recording in progress: tap stops it, transcribes it,
+    // and feeds the transcript into the conversation.
+    if (fallbackRef.current) {
+      stopFallbackRecording();
+      return;
+    }
+    if (mic === 'transcribing') return; // transcription in flight
+    if (mic === 'connecting') return; // a connect is already in flight
+    // Fallback mode (no Live capture on this browser): Talk always
+    // starts a recording — never "resume live listening", which does
+    // not exist here.
+    if (voicePath === 'record') {
+      void startFallbackRecording();
+      return;
+    }
     if (mic === 'listening') {
       // Pause the mic, keep the session: tap again to resume talking.
       live.setMuted(true);
       setMic('idle');
       return;
     }
-    if (mic === 'connecting') return; // a connect is already in flight
     if (mic === 'idle' && live.connected) {
       // Session is open but paused: resume listening.
       live.setMuted(false);
@@ -845,7 +922,8 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
       setMic('connecting');
       return;
     }
-    if (!liveVoiceSupported()) {
+    if (voicePath === 'none') {
+      // Neither voice path works on this browser: answer visibly.
       setMicNoteKind('noMic');
       inputRef.current?.focus();
       return;
@@ -856,6 +934,89 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     live.setMuted(false);
     setMic('connecting');
     void live.connect();
+  }
+
+  // --- MediaRecorder fallback (browsers without Live capture, e.g. iPhone) ---
+  //
+  // Tap Talk -> record with MediaRecorder -> tap again (or 30 s max)
+  // -> POST the recording to /api/transcribe (Gemini) -> feed the
+  // transcript into the same handleUserText pipeline as a Live
+  // transcript. The reply is still spoken by the Live session: it is
+  // opened here, at record start, so it is ready by the time the
+  // transcript is back — in fallback mode the session is speak-only
+  // (enableCapture: false), never a capture path. No Web Audio
+  // anywhere: MediaRecorder is not the Web Audio API.
+  async function startFallbackRecording() {
+    if (fallbackRef.current) return; // already recording
+    setMicNoteKind(null);
+    setInterim('');
+    fallbackActiveRef.current = true;
+    const live = getLive();
+    live.unlockAudio(); // iOS gesture: unlock <audio> playback here
+    if (!live.connected) void live.connect();
+    setMic('listening');
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (e) {
+      fallbackActiveRef.current = false;
+      const name = (e as Error)?.name ?? '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        setMic('denied');
+        setMicNoteKind('denied');
+      } else {
+        setMic('unsupported');
+        setMicNoteKind('noMic');
+      }
+      return;
+    }
+    const rec = new RecordFallback();
+    fallbackRef.current = rec;
+    let blob: Blob;
+    try {
+      blob = await rec.record(stream);
+    } catch {
+      fallbackRef.current = null;
+      fallbackActiveRef.current = false;
+      setMic('idle');
+      setMicNoteKind('voiceError');
+      return;
+    } finally {
+      stream.getTracks().forEach((t) => t.stop());
+    }
+    fallbackRef.current = null;
+    if (blob.size === 0) {
+      fallbackActiveRef.current = false;
+      setMic('idle');
+      setMicNoteKind('transcribeError');
+      return;
+    }
+    setMic('transcribing');
+    let transcript: string;
+    try {
+      transcript = (await transcribeRecording(blob, langRef.current)).transcript;
+    } catch (e) {
+      fallbackActiveRef.current = false;
+      setMic('idle');
+      setMicNoteKind(
+        e instanceof TranscribeError && e.kind === 'not-configured' ? 'needsSetup' : 'transcribeError',
+      );
+      return;
+    }
+    fallbackActiveRef.current = false;
+    if (!transcript.trim()) {
+      setMic('idle');
+      setMicNoteKind('transcribeError');
+      return;
+    }
+    setMic('thinking');
+    handleUserTextRef.current(transcript, { transcriptSource: 'fallback' });
+  }
+
+  function stopFallbackRecording() {
+    fallbackRef.current?.stop();
   }
 
   function startOver() {
@@ -923,6 +1084,7 @@ export function useAssistantEngine({ providers, state, navigate, lang, onLangCha
     interim,
     micNote,
     micSupported,
+    voiceAvailable,
     soundOn,
     input,
     speakingCard,

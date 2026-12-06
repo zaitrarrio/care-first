@@ -9,6 +9,7 @@ export interface UiStrings {
   talkListening: string;
   talkSpeaking: string;
   talkConnecting: string;
+  transcribingStatus: string;
   listeningStatus: string;
   speakingStatus: string;
   idleStatus: string;
@@ -16,6 +17,7 @@ export interface UiStrings {
   hearingNow: string;
   voiceNeedsSetup: string;
   voiceError: string;
+  voiceTranscribeError: string;
   typePlaceholder: string;
   send: string;
   spokenRepliesOn: string;
@@ -71,6 +73,7 @@ export const STRINGS: Record<Lang, UiStrings> = {
     talkListening: 'Listening — tap to stop',
     talkSpeaking: 'Speaking — tap to stop',
     talkConnecting: 'Connecting…',
+    transcribingStatus: 'Got it — let me hear that back…',
     listeningStatus: 'I’m listening — speak now',
     speakingStatus: 'I’m reading the results out for you',
     idleStatus: 'Talk out loud, or type below — either works',
@@ -78,6 +81,7 @@ export const STRINGS: Record<Lang, UiStrings> = {
     hearingNow: 'Hearing you now',
     voiceNeedsSetup: 'Voice isn\'t set up yet — the guide can\'t listen right now, but you can still type or tap and everything works the same way.',
     voiceError: 'The voice connection dropped. You can still type or tap — or tap Talk out loud to try again.',
+    voiceTranscribeError: 'I couldn\'t catch that — tap Talk out loud and try again.',
     typePlaceholder: 'Message Care Guide',
     send: 'Send',
     spokenRepliesOn: 'Spoken replies on',
@@ -131,6 +135,7 @@ export const STRINGS: Record<Lang, UiStrings> = {
     talkListening: 'Escuchando — toca para parar',
     talkSpeaking: 'Hablando — toca para parar',
     talkConnecting: 'Conectando…',
+    transcribingStatus: 'Entendido — déjame escuchar eso de nuevo…',
     listeningStatus: 'Te escucho — habla ahora',
     speakingStatus: 'Te leo los resultados en voz alta',
     idleStatus: 'Habla en voz alta o escribe abajo — como prefieras',
@@ -138,6 +143,7 @@ export const STRINGS: Record<Lang, UiStrings> = {
     hearingNow: 'Te escucho',
     voiceNeedsSetup: 'La voz aún no está configurada — la guía no puede escucharte ahora, pero puedes escribir o tocar y todo funciona igual.',
     voiceError: 'Se perdió la conexión de voz. Puedes escribir o tocar — o tocar Hablar en voz alta para intentarlo de nuevo.',
+    voiceTranscribeError: 'No pude escucharte bien — toca Hablar en voz alta e inténtalo de nuevo.',
     typePlaceholder: 'Escribe a tu guía',
     send: 'Enviar',
     spokenRepliesOn: 'Respuestas habladas',

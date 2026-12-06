@@ -10,7 +10,12 @@
 import type { ScoredProvider } from './data';
 import type { SearchRequest, VoiceStep } from './voice';
 
-export interface ChatMessage { id: number; from: 'guide' | 'user'; text: string; }
+/** A message in the transcript. `transcriptSource` is an internal
+ * debugging flag only — set to 'fallback' for user messages that
+ * arrived as a MediaRecorder-fallback transcript (see recordFallback),
+ * left unset for typed messages and Live transcripts. It is never
+ * rendered. */
+export interface ChatMessage { id: number; from: 'guide' | 'user'; text: string; transcriptSource?: 'live' | 'fallback' }
 
 /** A contextual quick reply. `action` runs an engine method directly
  * (show the results, open the directory, call the first one); otherwise
@@ -76,10 +81,10 @@ export function updateSession(patch: Partial<ChatSession>): void {
   notify();
 }
 
-export function pushSessionMessage(from: ChatMessage['from'], text: string): void {
+export function pushSessionMessage(from: ChatMessage['from'], text: string, transcriptSource?: 'live' | 'fallback'): void {
   if (!text) return;
   msgId += 1;
-  session = { ...session, messages: [...session.messages, { id: msgId, from, text }] };
+  session = { ...session, messages: [...session.messages, { id: msgId, from, text, ...(transcriptSource ? { transcriptSource } : {}) }] };
   notify();
 }
 

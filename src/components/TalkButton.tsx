@@ -22,6 +22,7 @@ export function talkLabel(mic: MicState, s: UiStrings): string {
   switch (mic) {
     case 'listening': return s.talkListening;
     case 'speaking': return s.talkSpeaking;
+    case 'transcribing': return s.transcribingStatus;
     case 'thinking':
     case 'connecting': return s.talkConnecting;
     default: return s.talkOutLoud;
@@ -32,6 +33,7 @@ export function talkStatusLine(mic: MicState, s: UiStrings): string {
   switch (mic) {
     case 'listening': return s.listeningStatus;
     case 'speaking': return s.speakingStatus;
+    case 'transcribing': return s.transcribingStatus;
     case 'thinking':
     case 'connecting': return s.connectingStatus;
     default: return s.idleStatus;
@@ -43,7 +45,7 @@ export default function TalkButton({ mic, s, onTap }: {
   s: UiStrings;
   onTap: () => void;
 }) {
-  const busy = mic === 'thinking' || mic === 'connecting';
+  const busy = mic === 'thinking' || mic === 'connecting' || mic === 'transcribing';
   const active = mic === 'listening' || mic === 'speaking';
   return (
     <div className={active ? 'talk-wrap talk-wrap-active' : 'talk-wrap'}>

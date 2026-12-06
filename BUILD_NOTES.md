@@ -1028,3 +1028,149 @@ positioning moved from `.assistant-peek` to the new
   viewport — that the Talk button reads clearly on first paint on a
   small phone, and that tapping it on iPhone shows the note pinned
   above the button.
+
+## MediaRecorder fallback + connect timeout (2026-12-06)
+
+Two voice defects, one round. `VOICE_LOGIC_VERSION` is now
+`2026-12-06-mediarecorder-fallback`.
+
+### 1. Voice works on iPhone now (MediaRecorder fallback)
+
+The iPhone failure, verified Dec 6: tapping "Talk out loud" did
+nothing, because the Live capture path needs the audio flavour of
+`MediaStreamTrackProcessor`, which WebKit/Safari does not implement
+(Chrome-only; Safari 18's standard version is video-only and
+worker-only). `liveVoiceSupported()` was false, so the tap silently
+fell through to the "can't listen" note. The user directed that voice
+must ALWAYS use Gemini Live — so the fallback keeps Live as the only
+voice; it only changes how the visitor's speech reaches it:
+
+- **Tap Talk** (same 56px button, same sound-line mark): where Live
+  streaming is unavailable but `MediaRecorder` exists (iOS Safari
+  14.5+), the tap starts a recording instead of showing "can't
+  listen". Button state is "Listening — tap to stop", exactly as on
+  the live path.
+- **Tap again to stop** (or 30 s max auto-stop — `RECORD_MAX_MS`).
+  Silence auto-stop is NOT possible here: MediaRecorder yields opaque
+  chunks with no audio levels, and analysing samples would need Web
+  Audio (or a wasm decoder), both ruled out by the user's constraint.
+- **The recording goes to a new Pages Function**,
+  `functions/api/transcribe.ts` (`POST /api/transcribe?lang=`), which
+  transcribes it with Gemini `generateContent`
+  (`gemini-2.5-flash`, override with `GEMINI_TRANSCRIBE_MODEL`) using
+  the server-side `GEMINI_API_KEY` — the key never ships in the
+  client bundle, same as the token endpoint. Gemini is still the only
+  voice: transcription is Gemini only, never another provider or an
+  on-device model.
+- **The transcript feeds the exact same `handleUserText` pipeline** as
+  a Live transcript (or a typed message), so voice and text stay one
+  conversation and every provider fact still comes from
+  `assistant.ts` over `providers.json`. Transcripts from the fallback
+  carry an internal `transcriptSource: 'fallback'` flag on the session
+  message (debugging only — never rendered).
+- **The reply is still spoken by the Gemini Live session**: the
+  fallback opens the Live session at record start (speak-only —
+  `enableCapture: false`, so it never tries the missing capture path
+  and never reports 'unsupported'), and `speakSequence` reads the
+  reply aloud over it through the plain `<audio>` player, as today.
+  If the session is not connected yet when the reply is ready, the
+  reply is text-only that once — the text is already on screen.
+- **iOS mimeType handling:** `pickRecordingMimeType` tries
+  `audio/mp4` first (what iOS Safari records — AAC in MP4), then
+  `audio/webm;codecs=opus` / `audio/webm` (Chrome), then Ogg. Gemini's
+  audio understanding accepts `audio/mp4` (verified against Google's
+  supported-audio list, Dec 6), so no server-side transcode is needed.
+  The server accepts mp4/m4a/webm/ogg/opus/wav/aac/mpeg/flac and
+  rejects anything else with a clean 400; empty audio 400, oversize
+  (>5 MB) 413, no server key 503 `voice_not_configured`, Google
+  failure 502 — never a crash.
+- **The "can't listen" note now only appears when NEITHER path works**
+  (no Live streaming and no MediaRecorder): the engine exposes
+  `voiceAvailable` (live OR fallback) and the landing's always-on line
+  is gated on it, so iPhones with the fallback never see it. The
+  primary Live path is untouched on Chrome/desktop — the fallback
+  only engages where the primary is unavailable.
+- **States and copy** (EN/ES in `i18n.ts`): recording reuses
+  "Listening — tap to stop"; transcribing is the new `transcribing`
+  mic state — "Got it — let me hear that back…" /
+  "Entendido — déjame escuchar eso de nuevo…"; failure is
+  "I couldn't catch that — tap Talk out loud and try again." /
+  "No pude escucharte bien — toca Hablar en voz alta e inténtalo de
+  nuevo." No emoji, no mic representation.
+- **New files:** `src/lib/recordFallback.ts`
+  (`pickVoicePath`, `recordFallbackSupported`, `pickRecordingMimeType`,
+  `RecordFallback`, `transcribeRecording`) and
+  `functions/api/transcribe.ts`. The engine (`useAssistantEngine.ts`)
+  owns the flow: `onMicTap` branches on `voicePath`, the Live
+  session's status changes are ignored while a fallback recording is
+  in flight (its failures only ever mean text-only replies), and the
+  mic returns to idle — not "listening" — after a fallback spoken
+  reply, since nothing is listening until the next tap.
+
+### 2. "Connecting…" can no longer hang forever
+
+Found by the live check of the discoverability deploy: tapping Talk
+changed the label to "Connecting…" and it STAYED there (~15 s, ~20 s,
+~10 s in the dock), never reaching "Listening", never showing an error
+or a "can't listen" note; it only reset when a typed message was sent.
+Two causes, one in the network and one in the code:
+
+- **The network half (evidence):** the token endpoint works from this
+  VM (200, real token minted in ~1 s), but a real Live WebSocket opened
+  from this VM with a fresh token fails immediately (close code 1006,
+  ~2 s in — Node probe `/tmp/live-ws-probe.mjs`). HTTPS to Google
+  works; wss does not get through this VM's egress. The cloud
+  browser's connection instead hung without ever firing `open` or
+  `error` — the same broken egress, different failure mode. So the
+  stall is environmental in origin, not a Gemini outage.
+- **The code half (the actual defect, fixed here):** `connect()` had
+  NO timeout. The token fetch is bounded at 10 s, but the WebSocket
+  open + setup handshake had no bound at all — and the 25 s speak
+  watchdog does NOT cover connect (it only arms during speak turns in
+  `pumpSpeak`). A handshake that never completes left the mic stuck on
+  "Connecting…" with no retry state, and `onMicTap` ignores taps while
+  `mic === 'connecting'`, so the visitor was stuck until they typed.
+- **Fix:** `GeminiLiveVoice` now arms a 15 s connect timer
+  (`CONNECT_TIMEOUT_MS`, injectable as `connectTimeoutMs` for tests)
+  on every connect attempt. On timeout it closes the socket and
+  reports 'unavailable' once — the engine maps that to mic idle plus
+  the existing "voice connection dropped… tap Talk out loud to try
+  again" note, i.e. a visible retry state. A timeout never loops
+  reconnects (suppressed once, not scheduled), so a dead network
+  surfaces in 15 s instead of looping invisibly. The timer is cleared
+  on setupComplete, on socket error/close, and on disconnect. The
+  watchdog was NOT weakened and the state is NOT hidden — a stuck
+  connect is now a visible, retryable failure.
+
+### Verification
+- `npm run build` clean; `npm run test:voice` 301 passed, 0 failed
+  (253 existing + 48 new; 1 older expectation updated — the version
+  string). New: path selection (live/record/none), mimeType selection
+  (mp4 first, webm fall-through, empty when unsupported), recorder
+  start/stop + 30 s auto-stop + empty blob, transcribe client (success,
+  source flag, language + mime sent, 503/400/500/no-transcript kinds),
+  transcript-source flag on the session message, engine wiring
+  (source-level), the new strings in both languages, the transcribe
+  endpoint (405/503/400/413/502 + the Gemini call shape), and the
+  connect timeout (hung handshake → unavailable + retry error, no
+  reconnect loop, open-but-no-setupComplete → unavailable, early
+  setupComplete clears the timer).
+- `node scripts/contrast-check.mjs`: all pass (no new colours).
+- `npm run preview`: home 200; built bundle contains
+  `2026-12-06-mediarecorder-fallback` and `/api/transcribe`, and zero
+  `AudioContext` / `AudioWorklet` / `speechSynthesis` /
+  `SpeechRecognition`.
+- `wrangler pages dev` locally: `GET /api/transcribe` → 405
+  `method_not_allowed`; `POST` with no server key → 503
+  `voice_not_configured` (the key check runs before the body is read,
+  so the 400 empty/wrong-type paths are covered by the Node tests, not
+  by the local server); the function executes and returns clean JSON
+  errors, never a crash.
+- Not verifiable from this VM: a REAL iPhone recording round-trip —
+  tap Talk, speak, transcript feeds the conversation, reply spoken by
+  the Live session — which needs the user's phone after deploy (and a
+  real Live WebSocket, which this VM's egress blocks: the Node probe
+  above fails fast with 1006, so no audible check is possible here).
+  Also not verifiable here: whether the 15 s connect timeout is the
+  right bound on a slow-but-working mobile network — it only fires
+  when the handshake makes no progress at all.

@@ -239,9 +239,11 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
             above the Talk button, not in the transcript flow: on an
             unsupported browser the "can't listen" note is impossible to
             miss after tapping, wherever the transcript has scrolled to.
-            (The always-on "this browser can't listen" line below still
-            renders in the flow on first paint.) */}
-        {!engine.micSupported && (
+            (The always-on "this browser can't listen" line below only
+            renders when NO voice path works — Live streaming or the
+            MediaRecorder fallback — so iPhones with the fallback never
+            see it.) */}
+        {!engine.voiceAvailable && (
           <p className="voice-note">{s.noMicSupport}</p>
         )}
 

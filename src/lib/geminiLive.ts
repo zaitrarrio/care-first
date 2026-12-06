@@ -70,6 +70,16 @@ export const SESSION_REFRESH_AFTER_MS = 9 * 60 * 1000;
  * turn completion within this long, the turn is treated as done. */
 export const SPEAK_TURN_WATCHDOG_MS = 25_000;
 
+/** A connect that never completes must surface, not hang: the WebSocket
+ * open + setup handshake normally take 1–3 s. There is NO watchdog on
+ * the connect path otherwise — the speak watchdog above only arms
+ * during speak turns, so a hung handshake used to leave the mic stuck
+ * on "Connecting…" forever (seen Dec 6 in a browser whose wss egress
+ * hangs without ever firing open or error). On timeout the session
+ * reports 'unavailable' and the visitor can tap Talk out loud to retry.
+ * Override per attempt in tests via `connectTimeoutMs`. */
+export const CONNECT_TIMEOUT_MS = 15_000;
+
 export const LIVE_TOKEN_URL = '/api/live-token';
 
 /** Mic states the UI renders (VoiceGuide / AssistantDock). */
@@ -78,6 +88,7 @@ export type MicState =
   | 'connecting'
   | 'listening'
   | 'thinking'
+  | 'transcribing'
   | 'speaking'
   | 'unsupported'
   | 'denied'
@@ -473,6 +484,8 @@ export interface GeminiLiveVoiceOptions {
   enableCapture?: boolean;
   maxReconnectAttempts?: number;
   reconnectDelayMs?: number;
+  /** Bound for one connect attempt (WS open + setup handshake). */
+  connectTimeoutMs?: number;
 }
 
 interface SpeakItem {
@@ -512,6 +525,11 @@ export class GeminiLiveVoice {
   private speakQueue: SpeakItem[] = [];
   private speakInFlight: SpeakItem | null = null;
   private speakWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A connect timeout closes the socket itself; the close handler must
+   * report 'unavailable' once instead of scheduling a reconnect loop
+   * the visitor cannot see. */
+  private suppressReconnectOnce = false;
   private micStream: MediaStream | null = null;
   private captureReader: ReadableStreamDefaultReader<AudioData> | null = null;
   private captureActive = false;
@@ -525,6 +543,7 @@ export class GeminiLiveVoice {
   private readonly enableCapture: boolean;
   private readonly maxReconnectAttempts: number;
   private readonly reconnectDelayMs: number;
+  private readonly connectTimeoutMs: number;
   private readonly player: PcmAudioPlayer;
 
   constructor(private opts: GeminiLiveVoiceOptions) {
@@ -535,6 +554,7 @@ export class GeminiLiveVoice {
     this.enableCapture = opts.enableCapture ?? true;
     this.maxReconnectAttempts = opts.maxReconnectAttempts ?? 5;
     this.reconnectDelayMs = opts.reconnectDelayMs ?? 1000;
+    this.connectTimeoutMs = opts.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     this.player = new PcmAudioPlayer(
       (speaking) => this.opts.events?.onSpeakingChange?.(speaking),
       opts.createAudio,
@@ -571,6 +591,7 @@ export class GeminiLiveVoice {
     try {
       const token = await this.ensureToken();
       this.connectSocket(token);
+      this.armConnectTimer();
     } catch (e) {
       this.connecting = false;
       if (e instanceof TokenError && e.kind === 'needs-setup') {
@@ -596,6 +617,7 @@ export class GeminiLiveVoice {
     this.clearReconnect();
     this.clearRefreshTimer();
     this.clearSpeakWatchdog();
+    this.clearConnectTimer();
     this.speakQueue = [];
     this.speakInFlight = null;
     try {
@@ -686,11 +708,44 @@ export class GeminiLiveVoice {
     socket.addEventListener('close', () => this.handleClose());
     socket.addEventListener('error', () => {
       if (!this.setupComplete) {
+        this.clearConnectTimer();
         this.connecting = false;
         this.opts.events?.onStatus?.('unavailable');
         this.opts.events?.onError?.('voice connection error');
       }
     });
+  }
+
+  /** Bound one connect attempt: if the WebSocket never opens or the
+   * setup handshake never completes, surface 'unavailable' instead of
+   * leaving the mic on "Connecting…" forever. The speak watchdog does
+   * NOT cover this — it only arms during speak turns. */
+  private armConnectTimer(): void {
+    this.clearConnectTimer();
+    this.connectTimer = setTimeout(() => this.onConnectTimeout(), this.connectTimeoutMs);
+  }
+
+  private clearConnectTimer(): void {
+    if (this.connectTimer) clearTimeout(this.connectTimer);
+    this.connectTimer = null;
+  }
+
+  private onConnectTimeout(): void {
+    this.connectTimer = null;
+    if (this.closedIntentionally || this.setupComplete || !this.connecting) return;
+    this.connecting = false;
+    this.suppressReconnectOnce = true;
+    try {
+      this.socket?.close(1000, 'connect timeout');
+    } catch {
+      /* already gone */
+    }
+    if (!this.socket || this.socket.readyState === 3) {
+      // No close event will come: report now instead of waiting on it.
+      this.suppressReconnectOnce = false;
+      this.opts.events?.onStatus?.('unavailable');
+      this.opts.events?.onError?.('voice connection timed out — tap Talk out loud to try again');
+    }
   }
 
   private sendOrQueue(frame: string): void {
@@ -768,6 +823,7 @@ export class GeminiLiveVoice {
       this.connecting = false;
       this.reconnectAttempts = 0;
       this.refreshing = false;
+      this.clearConnectTimer();
       this.startedAtMs = Date.now();
       this.opts.events?.onStatus?.('ready');
       this.flushQueue();
@@ -833,9 +889,17 @@ export class GeminiLiveVoice {
   private handleClose(): void {
     this.socket = null;
     this.setupComplete = false;
+    this.clearConnectTimer();
     this.clearRefreshTimer();
     this.stopCapture();
     if (this.closedIntentionally) return;
+    if (this.suppressReconnectOnce) {
+      // A connect timeout closed this socket: report once, do not loop.
+      this.suppressReconnectOnce = false;
+      this.opts.events?.onStatus?.('unavailable');
+      this.opts.events?.onError?.('voice connection timed out — tap Talk out loud to try again');
+      return;
+    }
     if (this.reconnecting) {
       // Planned refresh: reconnect now, keeping the resumption handle.
       this.reconnecting = false;

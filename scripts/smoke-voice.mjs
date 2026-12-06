@@ -15,6 +15,8 @@ const outDir = mkdtempSync(join(tmpdir(), 'voice-smoke-'));
 const outDir2 = mkdtempSync(join(tmpdir(), 'assistant-smoke-'));
 const outDir3 = mkdtempSync(join(tmpdir(), 'live-smoke-'));
 const outDir4 = mkdtempSync(join(tmpdir(), 'token-smoke-'));
+const outDir7 = mkdtempSync(join(tmpdir(), 'fallback-smoke-'));
+const outDir8 = mkdtempSync(join(tmpdir(), 'transcribe-smoke-'));
 const require = createRequire(import.meta.url);
 
 let passed = 0;
@@ -180,7 +182,7 @@ try {
   }));
   execSync(`npx tsc -p ${join(outDir5, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
   const i18n = require(join(outDir5, 'i18n.js'));
-  eq('logic version bumped to the voice-discoverability round', VOICE_LOGIC_VERSION, '2026-12-06-voice-discoverability');
+  eq('logic version bumped to the mediarecorder-fallback round', VOICE_LOGIC_VERSION, '2026-12-06-mediarecorder-fallback');
   check('starter chips are first-person', QUICK_CHIPS.every((c) => c.labelEn.startsWith('I need ')));
   eq('starter chip "I need a dentist" parses as dental', parseInput('I need a dentist', 'en').search?.categoryId, 'dental');
   eq('starter chip "I need a doctor for a check-up" parses as primary care', parseInput('I need a doctor for a check-up', 'en').search?.categoryId, 'primary-care');
@@ -475,6 +477,69 @@ try {
   await liveVoice2.connect();
   eq('missing server key -> needs-setup', statuses2[statuses2.length - 1], 'needs-setup');
   eq('missing server key opens no socket', sockets.length, 2);
+  // Connect timeout: a handshake that never completes must surface
+  // 'unavailable' instead of leaving the mic on "Connecting…" forever.
+  // (The 25 s speak watchdog does NOT cover connect — it only arms
+  // during speak turns, so this timer is the only bound here. Seen Dec 6
+  // in a browser whose wss egress hangs without ever firing open or
+  // error: ~15–20 s on "Connecting…", no error, reset only by typing.)
+  const statuses3 = [];
+  const errors3 = [];
+  const timeoutVoice = new live.GeminiLiveVoice({
+    lang: 'en',
+    enableCapture: false,
+    connectTimeoutMs: 60,
+    reconnectDelayMs: 10,
+    fetchTokenFn: async () => ({ token: 'tok-123', expireTime: new Date(Date.now() + 30 * 60 * 1000).toISOString() }),
+    createSocket: (url) => { const s = new FakeSocket(); sockets.push(s); return s; },
+    createAudio: fakeAudioForVoice,
+    events: { onStatus: (st) => statuses3.push(st), onError: (m) => errors3.push(m) },
+  });
+  await timeoutVoice.connect();
+  eq('hung handshake reports connecting first', statuses3[0], 'connecting');
+  await new Promise((r) => setTimeout(r, 200));
+  eq('hung handshake times out to unavailable', statuses3[statuses3.length - 1], 'unavailable');
+  check('timeout error names the retry', /try again/.test(errors3[errors3.length - 1] ?? ''));
+  eq('timeout opens no reconnect loop', sockets.length, 3);
+  await new Promise((r) => setTimeout(r, 200));
+  eq('timeout stays unavailable (no silent loop)', sockets.length, 3);
+  timeoutVoice.disconnect();
+  // Open, but setupComplete never arrives: same timeout, same outcome.
+  const statuses4 = [];
+  const timeoutVoice2 = new live.GeminiLiveVoice({
+    lang: 'en',
+    enableCapture: false,
+    connectTimeoutMs: 60,
+    reconnectDelayMs: 10,
+    fetchTokenFn: async () => ({ token: 'tok-123', expireTime: new Date(Date.now() + 30 * 60 * 1000).toISOString() }),
+    createSocket: (url) => { const s = new FakeSocket(); sockets.push(s); return s; },
+    createAudio: fakeAudioForVoice,
+    events: { onStatus: (st) => statuses4.push(st) },
+  });
+  await timeoutVoice2.connect();
+  sockets[sockets.length - 1].open();
+  await new Promise((r) => setTimeout(r, 200));
+  eq('open-but-no-setupComplete also times out', statuses4[statuses4.length - 1], 'unavailable');
+  timeoutVoice2.disconnect();
+  // And a setupComplete that lands before the timeout clears it: no
+  // spurious 'unavailable' afterwards.
+  const statuses5 = [];
+  const okVoice = new live.GeminiLiveVoice({
+    lang: 'en',
+    enableCapture: false,
+    connectTimeoutMs: 60,
+    reconnectDelayMs: 10,
+    fetchTokenFn: async () => ({ token: 'tok-123', expireTime: new Date(Date.now() + 30 * 60 * 1000).toISOString() }),
+    createSocket: (url) => { const s = new FakeSocket(); sockets.push(s); return s; },
+    createAudio: fakeAudioForVoice,
+    events: { onStatus: (st) => statuses5.push(st) },
+  });
+  await okVoice.connect();
+  sockets[sockets.length - 1].open();
+  sockets[sockets.length - 1].deliver({ setupComplete: {} });
+  await new Promise((r) => setTimeout(r, 150));
+  check('setupComplete before the timeout clears it', statuses5.includes('ready') && !statuses5.includes('unavailable'));
+  okVoice.disconnect();
 
   // Playback player with a fake <audio> element (no Web Audio anywhere).
   let playCalls = 0;
@@ -527,6 +592,141 @@ try {
     eq('missing server key -> voice_not_configured', (await noKeyRes.json()).error, 'voice_not_configured');
   } finally {
     globalThis.fetch = realFetch;
+  }
+
+  // --- MediaRecorder fallback (2026-12-06) ---
+  // Browsers without the Live audio capture path (iPhone: no
+  // MediaStreamTrackProcessor) record with MediaRecorder instead, the
+  // server transcribes with Gemini, and the transcript feeds the same
+  // conversation pipeline — the reply is still spoken by the Live
+  // session. Live stays the primary path wherever it works.
+  console.log('MediaRecorder fallback:');
+  writeFileSync(join(outDir7, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { module: 'commonjs', target: 'es2022', skipLibCheck: true, strict: true, outDir: outDir7, rootDir: join(root, 'src/lib') },
+    files: [join(root, 'src/lib/recordFallback.ts'), join(root, 'src/lib/chatSession.ts')],
+  }));
+  execSync(`npx tsc -p ${join(outDir7, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
+  const fb = require(join(outDir7, 'recordFallback.js'));
+  const chat = require(join(outDir7, 'chatSession.js'));
+  eq('live available -> live path', fb.pickVoicePath({ liveSupported: true, recorderSupported: true }), 'live');
+  eq('no live + recorder -> record path', fb.pickVoicePath({ liveSupported: false, recorderSupported: true }), 'record');
+  eq('neither path -> none', fb.pickVoicePath({ liveSupported: false, recorderSupported: false }), 'none');
+  eq('mime prefers mp4 (iOS) first', fb.pickRecordingMimeType((t) => t === 'audio/mp4' || t === 'audio/webm'), 'audio/mp4');
+  eq('mime falls through to webm', fb.pickRecordingMimeType((t) => t.startsWith('audio/webm')), 'audio/webm;codecs=opus');
+  eq('mime with no support -> empty (browser default)', fb.pickRecordingMimeType(() => false), '');
+  eq('mime without isTypeSupported -> empty', fb.pickRecordingMimeType(undefined), '');
+  eq('no window in Node -> fallback unsupported', fb.recordFallbackSupported(), false);
+  // Fake recorder: behaves like the real one (data on start, onstop on stop).
+  class FakeRecorder {
+    constructor(stream, opts) { this.stream = stream; this.mimeType = opts.mimeType || 'audio/webm'; this.state = 'inactive'; this.ondataavailable = null; this.onerror = null; this.onstop = null; }
+    start() { this.state = 'recording'; if (this.ondataavailable) this.ondataavailable({ data: new Blob(['chunk-a']) }); }
+    stop() { this.state = 'inactive'; if (this.onstop) this.onstop(); }
+  }
+  const fakeStream = {};
+  const rec = new fb.RecordFallback((s, o) => new FakeRecorder(s, o), 5000);
+  const blob = await rec.record(fakeStream);
+  check('recording resolves to a blob of the chunks', blob.size > 0);
+  const rec2 = new fb.RecordFallback((s, o) => new FakeRecorder(s, o), 50);
+  const blob2 = await rec2.record(fakeStream);
+  check('max duration auto-stops the recording', blob2.size > 0);
+  class SilentRecorder extends FakeRecorder { start() { this.state = 'recording'; } }
+  const rec3 = new fb.RecordFallback((s, o) => new SilentRecorder(s, o), 5000);
+  const p3 = rec3.record(fakeStream);
+  rec3.stop();
+  const blob3 = await p3;
+  eq('no audio chunks -> empty blob', blob3.size, 0);
+  // transcribeRecording: the client half of the server endpoint.
+  const okFetch = async (url, init) => ({ status: 200, ok: true, json: async () => ({ transcript: 'I need a dentist' }) });
+  const got = await fb.transcribeRecording(new Blob(['x'], { type: 'audio/mp4' }), 'en', okFetch);
+  eq('transcribe returns the transcript', got.transcript, 'I need a dentist');
+  eq('transcript is flagged as fallback internally', got.source, 'fallback');
+  let seenUrl;
+  let seenType;
+  await fb.transcribeRecording(new Blob(['x'], { type: 'audio/mp4' }), 'es', async (url, init) => {
+    seenUrl = url; seenType = init.headers['Content-Type'];
+    return { status: 200, ok: true, json: async () => ({ transcript: '' }) };
+  });
+  eq('transcribe sends the language', seenUrl, '/api/transcribe?lang=es');
+  eq('transcribe sends the recording mime type', seenType, 'audio/mp4');
+  const errFetch = (status) => async () => ({ status, ok: false, json: async () => ({}) });
+  let kind503;
+  try { await fb.transcribeRecording(new Blob(['x']), 'en', errFetch(503)); } catch (e) { kind503 = e.kind; }
+  eq('503 -> not-configured', kind503, 'not-configured');
+  let kind400;
+  try { await fb.transcribeRecording(new Blob(['x']), 'en', errFetch(400)); } catch (e) { kind400 = e.kind; }
+  eq('400 -> bad-audio', kind400, 'bad-audio');
+  let kind500;
+  try { await fb.transcribeRecording(new Blob(['x']), 'en', errFetch(500)); } catch (e) { kind500 = e.kind; }
+  eq('500 -> failed', kind500, 'failed');
+  let kindNo;
+  try { await fb.transcribeRecording(new Blob(['x']), 'en', async () => ({ status: 200, ok: true, json: async () => ({}) })); } catch (e) { kindNo = e.kind; }
+  eq('no transcript in response -> failed', kindNo, 'failed');
+  // Transcript-source flag: stored on the message, never rendered.
+  chat.pushSessionMessage('user', 'I need a dentist', 'fallback');
+  const lastMsg = chat.getSession().messages[chat.getSession().messages.length - 1];
+  eq('fallback transcript is flagged on the message', lastMsg.transcriptSource, 'fallback');
+  chat.pushSessionMessage('user', 'typed text');
+  const lastMsg2 = chat.getSession().messages[chat.getSession().messages.length - 1];
+  eq('typed messages carry no source flag', lastMsg2.transcriptSource, undefined);
+  // Engine wiring (source-level: the hook itself is React, not Node-runnable).
+  const engineSrc = readFileSync(join(root, 'src/lib/useAssistantEngine.ts'), 'utf8');
+  check('engine feeds fallback transcripts with the source flag', engineSrc.includes("transcriptSource: 'fallback'"));
+  check('engine opens the Live session speak-only in fallback mode', engineSrc.includes('enableCapture: micSupported'));
+  check('fallback recording connects Live for spoken replies', engineSrc.includes('if (!live.connected) void live.connect();'));
+  check('fallback statuses never drive the mic', engineSrc.includes("if (voicePathRef.current === 'record') return;"));
+  check('voiceAvailable gates the always-on can\'t-listen line',
+    readFileSync(join(root, 'src/components/VoiceGuide.tsx'), 'utf8').includes('!engine.voiceAvailable'));
+  const talkSrc = readFileSync(join(root, 'src/components/TalkButton.tsx'), 'utf8');
+  check('transcribing state has a label and status', talkSrc.includes("case 'transcribing'"));
+  check('transcribing disables the Talk button', talkSrc.includes("mic === 'transcribing'"));
+  check('new strings exist in both languages, warm, no microphone word',
+    enStrings.transcribingStatus === 'Got it — let me hear that back…'
+    && esStrings.transcribingStatus === 'Entendido — déjame escuchar eso de nuevo…'
+    && /tap Talk out loud/i.test(enStrings.voiceTranscribeError) && !/microphone/i.test(enStrings.voiceTranscribeError)
+    && /Hablar en voz alta/.test(esStrings.voiceTranscribeError));
+
+  // --- Transcribe endpoint (functions/api/transcribe.ts) ---
+  // Compiled standalone like live-token.ts and invoked with stubbed fetch.
+  console.log('Transcribe endpoint:');
+  writeFileSync(join(outDir8, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { module: 'commonjs', target: 'es2022', skipLibCheck: true, strict: true, outDir: outDir8, rootDir: join(root, 'functions') },
+    files: [join(root, 'functions/api/transcribe.ts')],
+  }));
+  execSync(`npx tsc -p ${join(outDir8, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
+  const trFn = require(join(outDir8, 'api/transcribe.js'));
+  const mkReq = (body, type = 'audio/mp4', method = 'POST', url = 'http://localhost/api/transcribe?lang=en') =>
+    new Request(url, { method, headers: type ? { 'Content-Type': type } : {}, body });
+  const googleSeen = [];
+  const realFetch2 = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    googleSeen.push({ url, init });
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'I need a dentist' }] } }] }) };
+  };
+  try {
+    const noKey = await trFn.onRequest({ request: mkReq(new Uint8Array([1, 2, 3])), env: {} });
+    eq('transcribe without a key -> 503', noKey.status, 503);
+    const get = await trFn.onRequest({ request: mkReq(null, undefined, 'GET'), env: { GEMINI_API_KEY: 'k' } });
+    eq('transcribe GET -> 405', get.status, 405);
+    const empty = await trFn.onRequest({ request: mkReq(new Uint8Array(0)), env: { GEMINI_API_KEY: 'k' } });
+    eq('transcribe empty audio -> 400', empty.status, 400);
+    const wrongType = await trFn.onRequest({ request: mkReq(new Uint8Array([1]), 'text/plain'), env: { GEMINI_API_KEY: 'k' } });
+    eq('transcribe wrong content type -> 400', wrongType.status, 400);
+    const big = await trFn.onRequest({ request: mkReq(new Uint8Array(5 * 1024 * 1024 + 1)), env: { GEMINI_API_KEY: 'k' } });
+    eq('transcribe oversized audio -> 413', big.status, 413);
+    const okTr = await trFn.onRequest({ request: mkReq(new Uint8Array([1, 2, 3]), 'audio/mp4'), env: { GEMINI_API_KEY: 'test-key' } });
+    const okTrBody = await okTr.json();
+    eq('transcribe returns the transcript', okTrBody.transcript, 'I need a dentist');
+    eq('transcribe flags the fallback source', okTrBody.source, 'fallback');
+    check('transcribe calls Gemini generateContent', googleSeen[0].url.includes('gemini-2.5-flash:generateContent'));
+    check('transcribe sends the key as x-goog-api-key', googleSeen[0].init.headers['x-goog-api-key'] === 'test-key');
+    const sentBody = JSON.parse(googleSeen[0].init.body);
+    eq('transcribe sends the audio mime type to Gemini', sentBody.contents[0].parts[0].inlineData.mimeType, 'audio/mp4');
+    check('transcribe prompt asks for verbatim transcription', /Transcribe this audio exactly/.test(sentBody.contents[0].parts[1].text));
+    globalThis.fetch = async () => ({ ok: false, status: 500 });
+    const gErr = await trFn.onRequest({ request: mkReq(new Uint8Array([1, 2, 3])), env: { GEMINI_API_KEY: 'k' } });
+    eq('Google failure -> 502', gErr.status, 502);
+  } finally {
+    globalThis.fetch = realFetch2;
   }
 
   // --- Imagery fixes (2026-12-05) ---
@@ -595,4 +795,6 @@ try {
   rmSync(outDir2, { recursive: true, force: true });
   rmSync(outDir3, { recursive: true, force: true });
   rmSync(outDir4, { recursive: true, force: true });
+  rmSync(outDir7, { recursive: true, force: true });
+  rmSync(outDir8, { recursive: true, force: true });
 }
