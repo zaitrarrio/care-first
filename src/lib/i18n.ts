@@ -18,8 +18,8 @@ export interface UiStrings {
   voiceError: string;
   typePlaceholder: string;
   send: string;
-  voiceOn: string;
-  voiceOff: string;
+  spokenRepliesOn: string;
+  spokenRepliesOff: string;
   language: string;
   browseFull: string;
   startOver: string;
@@ -80,8 +80,8 @@ export const STRINGS: Record<Lang, UiStrings> = {
     voiceError: 'The voice connection dropped. You can still type or tap — or tap Talk out loud to try again.',
     typePlaceholder: 'Message Care Guide',
     send: 'Send',
-    voiceOn: 'Voice on',
-    voiceOff: 'Voice off',
+    spokenRepliesOn: 'Spoken replies on',
+    spokenRepliesOff: 'Spoken replies off',
     language: 'Language',
     browseFull: 'Browse the full directory',
     startOver: 'Start over',
@@ -140,8 +140,8 @@ export const STRINGS: Record<Lang, UiStrings> = {
     voiceError: 'Se perdió la conexión de voz. Puedes escribir o tocar — o tocar Hablar en voz alta para intentarlo de nuevo.',
     typePlaceholder: 'Escribe a tu guía',
     send: 'Enviar',
-    voiceOn: 'Voz activada',
-    voiceOff: 'Voz desactivada',
+    spokenRepliesOn: 'Respuestas habladas',
+    spokenRepliesOff: 'Respuestas en silencio',
     language: 'Idioma',
     browseFull: 'Ver el directorio completo',
     startOver: 'Empezar de nuevo',

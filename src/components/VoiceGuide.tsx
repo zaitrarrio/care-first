@@ -6,11 +6,11 @@
 // without voice support still works fully.
 //
 // First paint on a phone, in order: slim top bar (presence + language +
-// voice toggle), the eyebrow + visible serif headline + warm hero photo,
-// then the conversation — greeting bubble, location line, all six starter
-// chips — with the composer at the end of the transcript, plus a collapsed
-// 48px bar pinned to the bottom that expands into the full composer on
-// focus/tap. On desktop the hero is two columns (photo + promise on the
+// spoken-replies toggle), the eyebrow + visible serif headline + warm hero
+// photo, then the conversation — greeting bubble, location line, all six
+// starter chips — with the composer at the end of the transcript, plus a
+// collapsed bar pinned to the bottom that carries the Talk button beside
+// the text placeholder and expands into the full composer on focus/tap. On desktop the hero is two columns (photo + promise on the
 // left, conversation on the right) so the page feels complete instead of
 // a narrow column in a wide viewport.
 //
@@ -121,14 +121,24 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
       <p className="talk-status" aria-live="polite">{talkStatusLine(engine.mic, s)}</p>
     </div>
   ) : (
-    <button
-      type="button"
-      className="composer-collapsed"
-      onClick={() => setComposerOpen(true)}
-      aria-label={s.typePlaceholder}
-    >
-      {s.typePlaceholder}
-    </button>
+    // Collapsed dock: the Talk button sits beside the text placeholder
+    // so voice is visible on first paint — the old collapsed bar looked
+    // like a text-only input, and visitors looking for voice had no
+    // reason to tap it. One composer, not two: tapping the placeholder
+    // expands the same full composer (which also carries Talk).
+    <div className="composer-collapsed-row">
+      <div className="composer-talk">
+        <TalkButton mic={engine.mic} s={s} onTap={engine.onMicTap} />
+      </div>
+      <button
+        type="button"
+        className="composer-collapsed"
+        onClick={() => setComposerOpen(true)}
+        aria-label={s.typePlaceholder}
+      >
+        {s.typePlaceholder}
+      </button>
+    </div>
   );
 
   return (
@@ -150,10 +160,10 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
               className="tool-btn"
               onClick={engine.toggleSound}
               aria-pressed={engine.soundOn}
-              aria-label={engine.soundOn ? s.voiceOn : s.voiceOff}
+              aria-label={engine.soundOn ? s.spokenRepliesOn : s.spokenRepliesOff}
             >
               <SoundLineIcon size={18} />
-              <span>{engine.soundOn ? s.voiceOn : s.voiceOff}</span>
+              <span>{engine.soundOn ? s.spokenRepliesOn : s.spokenRepliesOff}</span>
             </button>
           </div>
         </div>
@@ -225,9 +235,12 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
             replies — the transcript itself carries no live region. */}
         <div className="visually-hidden" aria-live="polite">{lastGuide?.text ?? ''}</div>
 
-        {engine.micNote && (
-          <p className="voice-note" role="status">{engine.micNote}</p>
-        )}
+        {/* The tap-triggered mic note lives in the sticky dock, right
+            above the Talk button, not in the transcript flow: on an
+            unsupported browser the "can't listen" note is impossible to
+            miss after tapping, wherever the transcript has scrolled to.
+            (The always-on "this browser can't listen" line below still
+            renders in the flow on first paint.) */}
         {!engine.micSupported && (
           <p className="voice-note">{s.noMicSupport}</p>
         )}
@@ -298,11 +311,16 @@ export default function VoiceGuide({ providers, state, navigate, lang, onLangCha
         )}
 
         {/* Composer at the end of the transcript + collapsed bar pinned
-            to the bottom that expands into it on focus/tap. */}
+            to the bottom that expands into it on focus/tap. The
+            tap-triggered mic note sits in the dock, directly above the
+            Talk button, so a tap that can't listen still answers. */}
         <div
           className="composer-dock"
           style={keyboardOffset > 0 ? { transform: `translateY(${-keyboardOffset}px)` } : undefined}
         >
+          {engine.micNote && (
+            <p className="voice-note composer-note" role="status">{engine.micNote}</p>
+          )}
           {composer}
         </div>
           </div>

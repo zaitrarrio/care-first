@@ -180,7 +180,7 @@ try {
   }));
   execSync(`npx tsc -p ${join(outDir5, 'tsconfig.json')}`, { cwd: root, stdio: 'pipe' });
   const i18n = require(join(outDir5, 'i18n.js'));
-  eq('logic version bumped to the imagery-fixes round', VOICE_LOGIC_VERSION, '2026-12-05-imagery-fixes');
+  eq('logic version bumped to the voice-discoverability round', VOICE_LOGIC_VERSION, '2026-12-06-voice-discoverability');
   check('starter chips are first-person', QUICK_CHIPS.every((c) => c.labelEn.startsWith('I need ')));
   eq('starter chip "I need a dentist" parses as dental', parseInput('I need a dentist', 'en').search?.categoryId, 'dental');
   eq('starter chip "I need a doctor for a check-up" parses as primary care', parseInput('I need a doctor for a check-up', 'en').search?.categoryId, 'primary-care');
@@ -555,6 +555,38 @@ try {
   check('landing has a category-shortcut strip', guideSrc.includes('voice-categories') && guideSrc.includes('BROWSE_CATEGORIES'));
   check('category strip reuses the directory mapping', guideSrc.includes("searchRequestToDirectory({ categoryId: c.id }, 'list')"));
   check('category strip has no portrait/photo', !guideSrc.includes('hero-home-photo') && !guideSrc.includes('doctor-smiling'));
+
+  // --- Voice discoverability (2026-12-06) ---
+  // The Talk button was hidden behind the collapsed composer on the
+  // landing (and behind the peek in the dock): first paint showed only
+  // a "Voice on" toggle and a text placeholder, so visitors looking for
+  // voice had no reason to tap anything. Now Talk is on first paint in
+  // both, the toggle is renamed to what it does (spoken replies), and
+  // the "can't listen" note surfaces next to the button on tap.
+  console.log('Voice discoverability:');
+  check('spoken-replies toggle renamed in both languages',
+    enStrings.spokenRepliesOn === 'Spoken replies on' && enStrings.spokenRepliesOff === 'Spoken replies off'
+    && esStrings.spokenRepliesOn === 'Respuestas habladas' && esStrings.spokenRepliesOff === 'Respuestas en silencio');
+  check('old Voice on/off labels are gone from i18n',
+    !i18nSrc.includes('Voice on') && !i18nSrc.includes('Voice off') && !i18nSrc.includes('voiceOn:') && !i18nSrc.includes('voiceOff:'));
+  check('toggle rename carries no microphone word',
+    !/microphone/i.test(enStrings.spokenRepliesOn) && !/microphone/i.test(enStrings.spokenRepliesOff));
+  check('landing collapsed composer carries Talk on first paint',
+    guideSrc.includes('composer-collapsed-row')
+    && (guideSrc.match(/<TalkButton mic=\{engine\.mic\} s=\{s\} onTap=\{engine\.onMicTap\} \/>/g) || []).length >= 2);
+  check('landing surfaces the mic note in the sticky dock, not the transcript flow',
+    guideSrc.includes('voice-note composer-note') && !guideSrc.includes('<p className="voice-note" role="status">{engine.micNote}</p>'));
+  check('landing toggle uses the renamed strings',
+    guideSrc.includes('s.spokenRepliesOn') && guideSrc.includes('s.spokenRepliesOff') && !guideSrc.includes('s.voiceOn'));
+  const dockSrc = readFileSync(join(root, 'src/components/AssistantDock.tsx'), 'utf8');
+  check('dock closed state carries Talk above the peek',
+    dockSrc.includes('assistant-dock-closed') && dockSrc.includes('openPanelAndTalk'));
+  check('dock closed stack surfaces the mic note',
+    (dockSrc.match(/\{engine\.micNote && \(/g) || []).length >= 2);
+  check('dock toggle uses the renamed strings',
+    dockSrc.includes('s.spokenRepliesOn') && dockSrc.includes('s.spokenRepliesOff') && !dockSrc.includes('s.voiceOn'));
+  check('collapsed row and dock stack have CSS',
+    cssSrc.includes('.composer-collapsed-row { display: flex;') && cssSrc.includes('.assistant-dock-closed {') && cssSrc.includes('position: fixed; right: 20px; bottom: 20px;'));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

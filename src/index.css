@@ -418,9 +418,20 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
 .chip { background: #fff; border: 1px solid var(--input-border); color: var(--accent-dark); border-radius: 999px; padding: 12px 20px; font-size: 16px; font-weight: 600; box-shadow: var(--shadow-sm); transition: background-color 140ms ease; min-height: 44px; }
 .chip:hover { background: var(--soft); }
 
-/* Composer: lives at the end of the transcript, plus a collapsed 48px bar
-   that sticks to the bottom and expands on focus/tap. */
+/* Composer: lives at the end of the transcript, plus a collapsed bar
+   that sticks to the bottom and expands on focus/tap. The collapsed bar
+   is a row — Talk beside the text placeholder — so voice is visible on
+   first paint; the placeholder truncates, and tapping it expands the
+   full composer. */
 .composer-dock { position: sticky; bottom: 12px; z-index: 30; }
+/* Tap feedback pinned to the sticky dock, directly above the Talk
+   button: on an unsupported browser the "can't listen" note is
+   impossible to miss after tapping, wherever the transcript has
+   scrolled to. */
+.composer-note { margin: 0 0 10px; }
+.composer-collapsed-row { display: flex; gap: 10px; align-items: stretch; }
+.composer-collapsed-row .composer-talk { flex-shrink: 0; }
+.composer-collapsed-row .composer-collapsed { flex: 1; width: auto; min-width: 0; height: 56px; min-height: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-collapsed {
   width: 100%; height: 48px; min-height: 48px; display: flex; align-items: center;
   background: #fff; border: 1px solid var(--input-border); border-radius: 10px;
@@ -459,9 +470,17 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
    can never squeeze to zero and paint over the action label, and the
    action label itself is short ("Start a chat" / "Continue") so the body
    always keeps real width. */
-.assistant-peek {
+/* The closed dock is a stack — Talk above the peek card — so voice is
+   visible on first paint on the directory views too. The fixed
+   positioning lives on the stack; the peek card itself is static inside
+   it. */
+.assistant-dock-closed {
   position: fixed; right: 20px; bottom: 20px; z-index: 80;
   width: 340px; max-width: calc(100vw - 24px);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.assistant-dock-closed .assistant-talk { flex: none; }
+.assistant-peek {
   background: #fff; border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow); padding: 14px 16px;
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left;
@@ -524,7 +543,7 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
   .composer-full .composer-row { flex-direction: column; }
   .composer-full .composer-talk { order: -1; width: 100%; }
   .composer-full .composer-talk .talk-btn { width: 100%; }
-  .assistant-peek { left: 12px; right: 12px; bottom: 12px; width: auto; }
+  .assistant-dock-closed { left: 12px; right: 12px; bottom: 12px; width: auto; }
   .assistant-panel {
     left: 0; right: 0; bottom: 0; width: auto;
     border-radius: 24px 24px 0 0;
@@ -533,7 +552,7 @@ h1, h2, .pc-name, .voice-card-name, .pc-address, .header-network { overflow-wrap
   }
 }
 @media print {
-  .site-header, .site-footer, .profile-actions, .back-link, .voice-chips, .assistant-peek, .assistant-panel, .composer-dock { display: none !important; }
+  .site-header, .site-footer, .profile-actions, .back-link, .voice-chips, .assistant-peek, .assistant-dock-closed, .assistant-panel, .composer-dock { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }

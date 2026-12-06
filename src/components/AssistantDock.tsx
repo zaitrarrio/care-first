@@ -80,27 +80,44 @@ export default function AssistantDock({ providers, state, navigate, lang, onLang
     engine.handleUserText(t);
   }
 
+  // Tapping Talk from the closed dock opens the panel AND starts voice,
+  // so the transcript is visible while listening. On an unsupported
+  // browser the panel still opens and shows the "can't listen" note.
+  function openPanelAndTalk() {
+    setOpen(true);
+    engine.onMicTap();
+  }
+
   return (
     <>
-      {/* The peek hides while the panel is open — showing both at once
-          was the reported overlap. Focus returns to the peek on close:
-          the effect below runs after the peek remounts. */}
+      {/* The closed dock is a stack, not just the peek card: Talk sits
+          above it so voice is visible on first paint on the directory
+          views too — the peek alone reads as text chat. The stack hides
+          while the panel is open; the panel foot carries its own Talk. */}
       {!open && (
-        <button
-          ref={peekRef}
-          type="button"
-          className="assistant-peek"
-          onClick={() => setOpen(true)}
-          aria-expanded={open}
-          aria-label={hasConversation ? s.continueChatting : s.chatWithGuide}
-        >
-          <PresencePebble />
-          <span className="peek-body">
-            <span className="peek-name">{s.guideName}</span>
-            <span className="peek-preview">{preview}</span>
-          </span>
-          <span className="peek-action">{hasConversation ? s.continueChatting : s.chatWithGuide}</span>
-        </button>
+        <div className="assistant-dock-closed">
+          <div className="assistant-talk">
+            <TalkButton mic={engine.mic} s={s} onTap={openPanelAndTalk} />
+          </div>
+          {engine.micNote && (
+            <p className="voice-note" role="status">{engine.micNote}</p>
+          )}
+          <button
+            ref={peekRef}
+            type="button"
+            className="assistant-peek"
+            onClick={() => setOpen(true)}
+            aria-expanded={open}
+            aria-label={hasConversation ? s.continueChatting : s.chatWithGuide}
+          >
+            <PresencePebble />
+            <span className="peek-body">
+              <span className="peek-name">{s.guideName}</span>
+              <span className="peek-preview">{preview}</span>
+            </span>
+            <span className="peek-action">{hasConversation ? s.continueChatting : s.chatWithGuide}</span>
+          </button>
+        </div>
       )}
       {open && (
         <section
@@ -120,10 +137,10 @@ export default function AssistantDock({ providers, state, navigate, lang, onLang
               className="tool-btn"
               onClick={engine.toggleSound}
               aria-pressed={engine.soundOn}
-              aria-label={engine.soundOn ? s.voiceOn : s.voiceOff}
+              aria-label={engine.soundOn ? s.spokenRepliesOn : s.spokenRepliesOff}
             >
               <SoundLineIcon size={18} />
-              <span>{engine.soundOn ? s.voiceOn : s.voiceOff}</span>
+              <span>{engine.soundOn ? s.spokenRepliesOn : s.spokenRepliesOff}</span>
             </button>
             <button ref={closeRef} className="assistant-panel-close" onClick={() => setOpen(false)} aria-label={s.closeChat}>
               <CloseIcon size={20} />

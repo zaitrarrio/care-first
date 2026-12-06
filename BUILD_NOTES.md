@@ -969,3 +969,62 @@ with no ellipsis. A smoke test guards both strings at ≤ 20 chars.
 - Not verifiable from this VM: live-browser proof on a REAL phone
   viewport (headless Chromium at 384px is a layout check, not a
   phone), and whether the new hero reads as warm on a real screen.
+
+## Voice discoverability (2026-12-06)
+
+The user reported they could not see a Talk Out Loud button at all.
+A live check confirmed it: on the landing, first paint showed only a
+"Voice on" header toggle and a "Message Care Guide" placeholder bar.
+The Talk button lived inside the full composer, which only appeared
+after tapping the placeholder — and the placeholder read as a text
+input, so a visitor looking for voice had no reason to tap it. The
+user tapped "Voice on" instead, thinking it was voice input.
+
+### 1. Talk out loud is on first paint (landing)
+The collapsed composer dock is now a row: the same rectangular 56px
+Talk button (sound-line mark, "Talk out loud" label, same state
+labels) beside the text placeholder. One composer, not two — tapping
+the placeholder still expands the same full composer, which also
+carries Talk. The placeholder truncates with an ellipsis on narrow
+phones; the full placeholder shows once expanded.
+
+### 2. The "Voice on" toggle is renamed to what it does
+It never was voice input — it turns spoken replies on/off
+(`toggleSound`). It is now labelled "Spoken replies on" /
+"Spoken replies off" (ES: "Respuestas habladas" /
+"Respuestas en silencio") in the landing top bar and the dock panel
+head. The old `voiceOn` / `voiceOff` strings are gone from `i18n.ts`;
+no microphone representation, no emoji.
+
+### 3. The unsupported-browser note surfaces next to the button
+On iPhone (MediaStreamTrackProcessor missing) tapping Talk sets the
+"can't listen" mic note — which used to render only in the transcript
+flow, where it could sit below the fold. It now also renders inside
+the sticky composer dock, directly above the Talk button, so the tap
+always answers visibly. The always-on "this browser can't listen" line
+still renders in the flow on first paint. The underlying voice engine
+and capture path are untouched — no MediaRecorder fallback here; that
+is a separate pending decision.
+
+### 4. Same surfacing in the dock
+The closed dock was just the peek card ("Start a chat"), which reads
+as text chat. It is now a stack: Talk above the peek, in the same
+56px treatment. Tapping it opens the panel AND starts voice, so the
+transcript is visible while listening; on an unsupported browser the
+panel still opens and shows the "can't listen" note. The fixed
+positioning moved from `.assistant-peek` to the new
+`.assistant-dock-closed` container; the peek card itself is unchanged.
+
+### Verification
+- `npm run build` clean; `npm run test:voice` 253 passed, 0 failed
+  (243 existing + 10 new; 1 older expectation updated — the version
+  string).
+- `node scripts/contrast-check.mjs`: all pass (no new colours; the
+  new surfaces reuse the Talk button and voice-note treatments).
+- `vite preview`: home 200; built bundle contains
+  `2026-12-06-voice-discoverability`, and zero `AudioContext` /
+  `AudioWorklet` / `speechSynthesis` / `SpeechRecognition`.
+- Not verifiable from this VM: live-browser proof on a REAL phone
+  viewport — that the Talk button reads clearly on first paint on a
+  small phone, and that tapping it on iPhone shows the note pinned
+  above the button.
